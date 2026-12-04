@@ -124,3 +124,28 @@ st.success(f"✅ LIVE! {len(df)} candles | {INSTRUMENT}")
 fig = go.Figure(data=[go.Candlestick(x=df['time'], open=df['open'], high=df['high'], low=df['low'], close=df['close'])])
 fig.update_layout(template="plotly_dark", xaxis_rangeslider_visible=False, height=500)
 st.plotly_chart(fig, use_container_width=True)
+# --- HISTORY WITH TIME - Last me paste karna hai ---
+import datetime
+
+if 'history' not in st.session_state:
+    st.session_state.history = []
+
+def add_history(signal, price):
+    now = datetime.datetime.now().strftime("%d-%b %H:%M:%S")
+    st.session_state.history.append({
+        "Time": now,
+        "Signal": signal,
+        "Nifty Price": price
+    })
+
+# Jahan tera Signal banta hai, wahan ye 1 line add kar dena:
+# add_history("CE Signal", nifty_price)
+# ya
+# add_history("PE Signal", nifty_price)
+
+# --- History dikhane ke liye - Last me ---
+st.markdown("### 📜 Aaj ki Signal History")
+if len(st.session_state.history) > 0:
+    st.table(st.session_state.history)
+else:
+    st.write("Abhi tak koi Signal nahi bana")
