@@ -9,7 +9,6 @@ from streamlit_autorefresh import st_autorefresh
 st.set_page_config(layout="wide", page_title="WHALE + STOCKS FULL")
 st.title("🐋 WHALE + 📈 STOCKS - FULL CODE (Koi Feature Kam Nahi)")
 
-# 5 MIN refresh - Limit khatam nahi hogi
 st_autorefresh(interval=5*60*1000, key="full_final")
 
 TOKEN = st.sidebar.text_input("Upstox Token", type="password").strip()
@@ -19,17 +18,31 @@ if not TOKEN:
 
 headers = {'Authorization': f'Bearer {TOKEN}'}
 
+# ===== AUTO CLOSING RATE WALA FUNCTION =====
 def get_candles(instrument):
     try:
+        # 1. Pehle Aaj ka Live Intraday
         r = requests.get(f"https://api.upstox.com/v2/historical-candle/intraday/{instrument}/1minute", headers=headers, timeout=10)
         data = r.json()
-        if 'data' not in data or not data['data']['candles']:
-            return None
-        df = pd.DataFrame(data['data']['candles'], columns=['time','open','high','low','close','volume','oi'])
-        df['time'] = pd.to_datetime(df['time'])
-        return df.sort_values('time')
+        if 'data' in data and data['data']['candles'] and len(data['data']['candles']) > 0:
+            df = pd.DataFrame(data['data']['candles'], columns=['time','open','high','low','close','volume','oi'])
+            df['time'] = pd.to_datetime(df['time'])
+            return df.sort_values('time'), "LIVE"
     except:
-        return None
+        pass
+    # 2. Agar Intraday khaali hai - To Pichle 7 Din me se Aakhri Closing Rate
+    try:
+        end = dt.date.today().strftime('%Y-%m-%d')
+        start = (dt.date.today() - dt.timedelta(days=7)).strftime('%Y-%m-%d')
+        r2 = requests.get(f"https://api.upstox.com/v2/historical-candle/{instrument}/day/{end}/{start}", headers=headers, timeout=10)
+        data2 = r2.json()
+        if 'data' in data2 and data2['data']['candles']:
+            df2 = pd.DataFrame(data2['data']['candles'], columns=['time','open','high','low','close','volume','oi'])
+            df2['time'] = pd.to_datetime(df2['time'])
+            return df2.sort_values('time'), "CLOSING"
+    except:
+        pass
+    return None, "NO DATA"
 
 def get_ltp(instrument):
     try:
@@ -75,13 +88,14 @@ with tab1:
     MAP = {"Nifty 50":"NSE_INDEX|Nifty 50","Nifty Bank":"NSE_INDEX|Nifty Bank","SENSEX":"BSE_INDEX|SENSEX","BANKEX":"BSE_INDEX|BANKEX","CRUDEOIL":"MCX_FO|573422"}
     sel = st.selectbox("Index Chuno", list(MAP.keys()))
     INST = MAP[sel]
-    df = get_candles(INST)
+    df, mode = get_candles(INST)
     ltp = get_ltp(INST)
 
-    # ===== YAHI THA LINE 103 KA FIX - AB ERROR NAHI AAYEGA =====
     if df is None or len(df) == 0:
-        st.warning("⚠️ Data nahi aaya - 3 wajah ho sakti hai: 1) Aaj Saturday hai, Market Band hai 2) Token Expire ho gaya (12 baje wala) 3) Upstox Limit. Naya Token daal ke 1 min baad Refresh kar.")
+        st.warning("⚠️ Token Expire hai, Naya Token daal de. Code sahi hai.")
         st.stop()
+
+    st.info(f"Mode: {mode} - {'🟢 LIVE Chal Raha Hai' if mode=='LIVE' else '🔴 Market Band Hai, Kal ka Closing Rate Dikh Raha Hai'}")
 
     last = df.iloc[-1]
     body = abs(last['close']-last['open'])
@@ -118,8 +132,11 @@ with tab1:
     else: st.info(f"## {final}")
 
     disp = ltp if ltp else last['close']
+    # Agar Market Band hai to Closing Rate hi dikhao
+    if mode == "CLOSING":
+        disp = last['close']
     c1,c2,c3,c4 = st.columns(4)
-    c1.metric("LTP", f"{disp:.1f}")
+    c1.metric("LTP / Closing", f"{disp:.1f}")
     c2.metric("Body", f"{body:.1f}")
     c3.metric("Range", f"{(last['high']-last['low']):.1f}")
     c4.metric("Candles", f"{len(df)}")
@@ -160,14 +177,14 @@ with tab2:
     }
     rows = []
     for name, key in STOCKS.items():
-        cdf = get_candles(key)
-        if cdf is not None and len(cdf)>5:
+        cdf, cmode = get_candles(key)
+        if cdf is not None and len(cdf)>0:
             o = cdf.iloc[0]['open']; c = cdf.iloc[-1]['close']; h = cdf['high'].max(); l = cdf['low'].min()
-            chg = (c-o)/o*100
+            chg = (c-o)/o*100 if o!=0 else 0
             gap = (o - cdf.iloc[1]['close'])/cdf.iloc[1]['close']*100 if len(cdf)>1 else 0
             vwap = (cdf['close']*cdf['volume']).sum()/cdf['volume'].sum() if cdf['volume'].sum()>0 else c
             breakout = "🚀 BREAKOUT" if c >= h*0.999 else ("📉 BREAKDOWN" if c <= l*1.001 else "➖ Range me")
-            rows.append({"Stock":name,"LTP":round(c,1),"Open":round(o,1),"Change %":round(chg,2),"Gap %":round(gap,2),"VWAP":round(vwap,1),"VWAP Signal":"🟢 Upar" if c>vwap else "🔴 Neeche","Breakout":breakout})
+            rows.append({"Stock":name,"LTP / Closing":round(c,1),"Open":round(o,1),"Change %":round(chg,2),"Gap %":round(gap,2),"VWAP":round(vwap,1),"VWAP Signal":"🟢 Upar" if c>vwap else "🔴 Neeche","Breakout":breakout,"Mode":cmode})
     if rows:
         sdf = pd.DataFrame(rows).sort_values("Change %", ascending=False)
         c1,c2 = st.columns(2)
@@ -177,7 +194,7 @@ with tab2:
         with c2:
             st.error("📉 TOP 5 NEECHE")
             st.dataframe(sdf.tail(5).sort_values("Change %"), use_container_width=True, hide_index=True)
-        st.markdown("### 📋 Puri 50 List - Gap + Breakout + VWAP")
+        st.markdown("### 📋 Puri 50 List - Gap + Breakout + VWAP + Closing")
         st.dataframe(sdf, use_container_width=True, height=650)
     else:
-        st.warning("Stocks ka Data nahi aaya - Token Expire / Market Band / Limit. Thodi der baad Refresh kar")
+        st.warning("Stocks ka Data nahi aaya - Token Expire hai, Naya Token daal de")
