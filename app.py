@@ -18,13 +18,11 @@ headers = {'Authorization': f"Bearer {TOKEN}"}
 def enc(k):
     return urllib.parse.quote(k, safe='')
 
-# --- SEEDHA 1 STOCK = 1 QUOTE, YE HI 100% CHALTA HAI ---
 def get_one_last(instrument_key):
     try:
         r = requests.get(f"https://api.upstox.com/v2/market-quote/quotes?instrument_key={enc(instrument_key)}", headers=headers, timeout=10)
         d = r.json()
         if 'data' in d and d['data']:
-            # Jo bhi key aayi, pehli wali ka last_price le lo - key match ka chakkar khatam
             first_val = list(d['data'].values())[0]
             lp = first_val.get('last_price')
             if lp and lp > 0:
@@ -91,11 +89,6 @@ STOCKS = {
 "SBILIFE":"NSE_EQ|INE123W01016","HDFCLIFE":"NSE_EQ|INE795G01014","TECHM":"NSE_EQ|INE669C01036",
 "WIPRO":"NSE_EQ|INE075A01022","TATACONSUM":"NSE_EQ|INE192A01025","UPL":"NSE_EQ|INE628A01036",
 }
- # --- COPY KARNE KE LIYE ---
- st.markdown("### 📋 Copy Karne Ke Liye - Yaha Se Copy Karo")
-      copy_text = df_all.to_string(index=False)
-      st.code(copy_text, language="text")
-      st.download_button("📥 CSV Download Karo", data=df_all.to_csv(index=False).encode('utf-8'), file_name="top50.csv", mime="text/csv")
 
 tab1, tab2 = st.tabs(["🐋 WHALE TRAP", "📈 TOP 50 STOCKS"])
 
@@ -136,19 +129,17 @@ with tab2:
         bar = st.progress(0)
         for i, (name, key) in enumerate(STOCKS.items()):
             bar.progress((i+1)/len(STOCKS))
-            # 1. Seedha Quote - key match ki zaroorat hi nahi, pehla value le lo
             last_c = get_one_last(key)
             if last_c is None:
                 continue
-            # 2. Candle - fail ho to bhi row banao
             try:
                 df_s, mode_s = get_candles(key)
             except:
                 df_s, mode_s = None, "CLOSING"
             if df_s is None or len(df_s) < 2:
-                rows.append({"Stock":name, "Last":round(last_c,2), "Change %":0.0, "Gap":0.0, "Gap %":0.0, "VWAP":round(last_c,2), "Breakout":"UP ✅"})
+                rows.append({"Stock": name, "Last": round(last_c, 2), "Change %": 0.0, "Gap": 0.0, "Gap %": 0.0, "VWAP": round(last_c, 2), "Breakout": "UP ✅"})
                 continue
-            prev = float(df_s.iloc[-2]['close']) if mode_s=="CLOSING" else float(df_s.iloc[0]['open'])
+            prev = float(df_s.iloc[-2]['close']) if mode_s == "CLOSING" else float(df_s.iloc[0]['open'])
             open_p = float(df_s.iloc[-1]['open'])
             gap_p = open_p - prev
             gap_pct = (gap_p/prev)*100
@@ -156,19 +147,23 @@ with tab2:
             chg_pct = (chg/prev)*100
             vwap_s = calc_vwap(df_s, mode_s)
             breakout = "UP ✅" if last_c >= vwap_s else "DOWN 🔻"
-            rows.append({"Stock":name, "Last":round(last_c,2), "Change %":round(chg_pct,2), "Gap":round(gap_p,2), "Gap %":round(gap_pct,2), "VWAP":round(vwap_s,2), "Breakout":breakout})
+            rows.append({"Stock": name, "Last": round(last_c, 2), "Change %": round(chg_pct, 2), "Gap": round(gap_p, 2), "Gap %": round(gap_pct, 2), "VWAP": round(vwap_s, 2), "Breakout": breakout})
             time.sleep(0.05)
         bar.empty()
         st.write(f"Final Rows bane: {len(rows)} / 50")
         if rows:
             df_all = pd.DataFrame(rows).sort_values("Change %", ascending=False)
             st.markdown("### 🚀 TOP 5 UPAR")
-            st.dataframe(df_all.head(5), use_container_width=True, hide_index=True)
+            st.table(df_all.head(5))
             st.markdown("### 📉 TOP 5 NEECHE")
-            st.dataframe(df_all.tail(5).sort_values("Change %"), use_container_width=True, hide_index=True)
+            st.table(df_all.tail(5).sort_values("Change %"))
             st.markdown("### 📋 Puri 50 List - Gap + Breakout + VWAP + Closing")
-            st.dataframe(df_all, use_container_width=True, hide_index=True)
+            st.table(df_all)
+            st.markdown("### 📋 Copy Karne Ke Liye - Yaha Se Copy Karo")
+            copy_text = df_all.to_string(index=False)
+            st.code(copy_text, language="text")
+            st.download_button("📥 CSV Download Karo", data=df_all.to_csv(index=False).encode('utf-8'), file_name="top50.csv", mime="text/csv")
         else:
-            st.error("Abhi bhi 0 - Token se 1 stock ka test karke screenshot bhejo")
+            st.error("Abhi bhi 0 rows")
     else:
         st.info("Top 50 dekhne ke liye Load Button dabao - 15-20 sec lagega, wait karna")
