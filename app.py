@@ -13,6 +13,19 @@ if not TOKEN:
     st.warning("Token daalo pehle")
     st.stop()
 
+# --- EMA CHANGE BOX - Yaha Se Value Badlo ---
+st.markdown("### ⚙️ EMA Setting - Yaha Se Value Badlo")
+c1, c2, c3, c4 = st.columns(4)
+with c1:
+    EMA_FAST = st.number_input("EMA Fast", value=9, min_value=2, max_value=200, step=1)
+with c2:
+    EMA_SLOW = st.number_input("EMA Slow", value=21, min_value=2, max_value=200, step=1)
+with c3:
+    EMA_3 = st.number_input("EMA 3", value=50, min_value=2, max_value=300, step=1)
+with c4:
+    EMA_4 = st.number_input("EMA 4", value=200, min_value=2, max_value=300, step=1)
+st.info(f"Ab Signal banega: EMA Fast {EMA_FAST} / EMA Slow {EMA_SLOW} / EMA 3 {EMA_3} / EMA 4 {EMA_4} se")
+
 headers = {'Authorization': f"Bearer {TOKEN}"}
 
 def enc(k):
@@ -40,6 +53,9 @@ def calc_vwap(df, mode):
     if df['volume'].sum() > 0:
         return float((df['tp'] * df['volume']).sum() / df['volume'].sum())
     return float(df.iloc[-1]['close'])
+
+def calc_ema(series, period):
+    return series.ewm(span=period, adjust=False).mean().iloc[-1]
 
 @st.cache_data(ttl=300)
 def get_candles_cached(instrument, auth):
@@ -90,32 +106,29 @@ STOCKS = {
 "WIPRO":"NSE_EQ|INE075A01022","TATACONSUM":"NSE_EQ|INE192A01025","UPL":"NSE_EQ|INE628A01036",
 }
 
-# --- SIGNAL LOGIC - Ek jagah ---
-def make_signal(name, last, vwap, gap):
-    # BUY: Price VWAP se upar + Gap upar
-    if last >= vwap and gap > 0:
+def make_signal(name, last, vwap, gap, ema_fast_val, ema_slow_val):
+    if last >= vwap and gap > 0 and ema_fast_val >= ema_slow_val:
         entry = round(last, 2)
-        sl = round(vwap, 2)
+        sl = round(min(vwap, ema_slow_val), 2)
         risk = entry - sl
         if risk <= 0:
             risk = entry * 0.005
         target = round(entry + (risk * 2), 2)
-        return {"Stock": name, "Signal": "🟢 BUY", "Entry": entry, "Target": target, "Stoploss": sl, "Price": entry}
-    # SELL: Price VWAP se neeche + Gap neeche
-    if last < vwap and gap < 0:
+        return {"Stock": name, "Signal": "🟢 BUY", "Entry": entry, "Target": target, "Stoploss": sl, "Price": entry, f"EMA {EMA_FAST}": round(ema_fast_val,2), f"EMA {EMA_SLOW}": round(ema_slow_val,2)}
+    if last < vwap and gap < 0 and ema_fast_val < ema_slow_val:
         entry = round(last, 2)
-        sl = round(vwap, 2)
+        sl = round(max(vwap, ema_slow_val), 2)
         risk = sl - entry
         if risk <= 0:
             risk = entry * 0.005
         target = round(entry - (risk * 2), 2)
-        return {"Stock": name, "Signal": "🔴 SELL", "Entry": entry, "Target": target, "Stoploss": sl, "Price": entry}
+        return {"Stock": name, "Signal": "🔴 SELL", "Entry": entry, "Target": target, "Stoploss": sl, "Price": entry, f"EMA {EMA_FAST}": round(ema_fast_val,2), f"EMA {EMA_SLOW}": round(ema_slow_val,2)}
     return None
 
 tab1, tab2, tab3 = st.tabs(["🐋 WHALE TRAP", "📈 TOP 50 STOCKS", "🚨 SIGNAL"])
 
 with tab1:
-    st.subheader("🐋 Nifty 50 - Whale Trap")
+    st.subheader("🐋 Nifty 50 - Whale Trap + EMA")
     nifty_close = get_one_last("NSE_INDEX|Nifty 50")
     df_n, mode = get_candles("NSE_INDEX|Nifty 50")
     if nifty_close:
@@ -127,15 +140,22 @@ with tab1:
         pct = (change/prev_close)*100
         gap = float(df_n.iloc[-1]['open']) - prev_close
         vwap = calc_vwap(df_n, mode)
-        c1, c2, c3, c4 = st.columns(4)
+        ema_f = calc_ema(df_n['close'], EMA_FAST)
+        ema_s = calc_ema(df_n['close'], EMA_SLOW)
+        ema_50 = calc_ema(df_n['close'], EMA_3)
+        ema_200 = calc_ema(df_n['close'], EMA_4)
+        c1, c2, c3, c4, c5, c6 = st.columns(6)
         c1.metric("Last Price", f"{last_close:,.2f}", f"{change:+.2f} ({pct:+.2f}%)")
         c2.metric("Gap", f"{gap:+.2f}")
         c3.metric("VWAP", f"{vwap:,.2f}")
-        c4.metric("Breakout", "UP ✅" if last_close >= vwap else "DOWN 🔻")
+        c4.metric(f"EMA {EMA_FAST}", f"{ema_f:,.2f}")
+        c5.metric(f"EMA {EMA_SLOW}", f"{ema_s:,.2f}")
+        c6.metric("Breakout", "UP ✅" if last_close >= vwap else "DOWN 🔻")
+        st.write(f"EMA {EMA_3}: {ema_50:,.2f} | EMA {EMA_4}: {ema_200:,.2f}")
         chart_df = df_n.tail(10).copy().sort_values('time')
         chart_df['date'] = pd.to_datetime(chart_df['time']).dt.strftime('%d %b')
         st.line_chart(data=chart_df, x='date', y='close')
-        sig = make_signal("NIFTY 50", last_close, vwap, gap)
+        sig = make_signal("NIFTY 50", last_close, vwap, gap, ema_f, ema_s)
         if sig:
             st.success(f"🚨 SIGNAL: {sig['Signal']} | Entry: {sig['Entry']} | Target: {sig['Target']} | Stoploss: {sig['Stoploss']}")
         else:
@@ -144,7 +164,7 @@ with tab1:
         st.warning("Data nahi aaya, Reboot karo")
 
 with tab2:
-    st.subheader("📈 Nifty 50 - Top 5 Upar / Neeche + Gap + Breakout + VWAP")
+    st.subheader("📈 Nifty 50 - Top 5 Upar / Neeche + Gap + Breakout + VWAP + EMA")
     if st.button("🔄 Load Top 50 List"):
         rows = []
         bar = st.progress(0)
@@ -158,7 +178,7 @@ with tab2:
             except:
                 df_s, mode_s = None, "CLOSING"
             if df_s is None or len(df_s) < 2:
-                rows.append({"Stock": name, "Last": round(last_c, 2), "Change %": 0.0, "Gap": 0.0, "Gap %": 0.0, "VWAP": round(last_c, 2), "Breakout": "UP ✅"})
+                rows.append({"Stock": name, "Last": round(last_c, 2), "Change %": 0.0, "Gap": 0.0, "Gap %": 0.0, "VWAP": round(last_c, 2), f"EMA {EMA_FAST}": round(last_c,2), f"EMA {EMA_SLOW}": round(last_c,2), "Breakout": "UP ✅"})
                 continue
             prev = float(df_s.iloc[-2]['close']) if mode_s == "CLOSING" else float(df_s.iloc[0]['open'])
             open_p = float(df_s.iloc[-1]['open'])
@@ -167,8 +187,10 @@ with tab2:
             chg = last_c - prev
             chg_pct = (chg/prev)*100
             vwap_s = calc_vwap(df_s, mode_s)
+            ema_f_s = calc_ema(df_s['close'], EMA_FAST)
+            ema_s_s = calc_ema(df_s['close'], EMA_SLOW)
             breakout = "UP ✅" if last_c >= vwap_s else "DOWN 🔻"
-            rows.append({"Stock": name, "Last": round(last_c, 2), "Change %": round(chg_pct, 2), "Gap": round(gap_p, 2), "Gap %": round(gap_pct, 2), "VWAP": round(vwap_s, 2), "Breakout": breakout})
+            rows.append({"Stock": name, "Last": round(last_c, 2), "Change %": round(chg_pct, 2), "Gap": round(gap_p, 2), "Gap %": round(gap_pct, 2), "VWAP": round(vwap_s, 2), f"EMA {EMA_FAST}": round(ema_f_s,2), f"EMA {EMA_SLOW}": round(ema_s_s,2), "Breakout": breakout})
             time.sleep(0.05)
         bar.empty()
         st.write(f"Final Rows bane: {len(rows)} / 50")
@@ -178,7 +200,7 @@ with tab2:
             st.table(df_all.head(5))
             st.markdown("### 📉 TOP 5 NEECHE")
             st.table(df_all.tail(5).sort_values("Change %"))
-            st.markdown("### 📋 Puri 50 List - Gap + Breakout + VWAP + Closing")
+            st.markdown("### 📋 Puri 50 List - Gap + Breakout + VWAP + EMA + Closing")
             st.table(df_all)
             st.markdown("### 📋 Copy Karne Ke Liye - Yaha Se Copy Karo")
             copy_text = df_all.to_string(index=False)
@@ -190,8 +212,8 @@ with tab2:
         st.info("Top 50 dekhne ke liye Load Button dabao - 15-20 sec lagega, wait karna")
 
 with tab3:
-    st.subheader("🚨 SIGNAL - Entry / Target / Stoploss")
-    st.info("Signal tab me sirf wahi stock aayega jisme Whale Trap + VWAP Breakout dono confirm honge. Baaki stock yaha nahi dikhega.")
+    st.subheader("🚨 SIGNAL - Entry / Target / Stoploss + EMA")
+    st.info(f"Signal ab isse banega: VWAP + Gap + EMA {EMA_FAST} > EMA {EMA_SLOW} = BUY, Ulta = SELL")
     if st.button("🔄 Signal Nikalo"):
         sig_rows = []
         bar2 = st.progress(0)
@@ -209,7 +231,9 @@ with tab3:
             prev = float(df_s.iloc[-2]['close']) if mode_s == "CLOSING" else float(df_s.iloc[0]['open'])
             gap_p = float(df_s.iloc[-1]['open']) - prev
             vwap_s = calc_vwap(df_s, mode_s)
-            sig = make_signal(name, last_c, vwap_s, gap_p)
+            ema_f_s = calc_ema(df_s['close'], EMA_FAST)
+            ema_s_s = calc_ema(df_s['close'], EMA_SLOW)
+            sig = make_signal(name, last_c, vwap_s, gap_p, ema_f_s, ema_s_s)
             if sig:
                 sig_rows.append(sig)
             time.sleep(0.05)
