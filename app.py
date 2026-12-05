@@ -3,6 +3,7 @@ import pandas as pd
 import requests
 import datetime as dt
 import time
+import plotly.express as px
 
 st.set_page_config(page_title="WHALE + STOCKS", layout="wide")
 st.title("🐋 WHALE + 📈 STOCKS")
@@ -14,7 +15,6 @@ if not TOKEN:
 
 headers = {'Authorization': f"Bearer {TOKEN}"}
 
-# ============ 1. LAST CLOSING ============
 def get_last_closing(instrument_key="NSE_INDEX|Nifty 50"):
     try:
         r = requests.get(f"https://api.upstox.com/v2/market-quote/quotes?instrument_key={instrument_key}", headers=headers, timeout=10)
@@ -37,20 +37,16 @@ def get_last_closing(instrument_key="NSE_INDEX|Nifty 50"):
     except:
         return None
 
-# ============ 2. VWAP SAHI WALA ============
 def calc_vwap(df, mode):
-    # CLOSING me aakhri din ka (High+Low+Close)/3
     if mode == "CLOSING":
         lr = df.iloc[-1]
         return float((lr['high'] + lr['low'] + lr['close']) / 3)
-    # LIVE me Cumulative VWAP
     df = df.copy()
     df['tp'] = (df['high'] + df['low'] + df['close']) / 3
     if df['volume'].sum() > 0:
         return float((df['tp'] * df['volume']).sum() / df['volume'].sum())
     return float(df.iloc[-1]['close'])
 
-# ============ 3. CANDLES ============
 @st.cache_data(ttl=300)
 def get_candles_cached(instrument, auth):
     h2 = {'Authorization': auth}
@@ -81,7 +77,6 @@ def get_candles_cached(instrument, auth):
 def get_candles(instrument):
     return get_candles_cached(instrument, f"Bearer {TOKEN}")
 
-# ============ 4. NIFTY 50 ============
 STOCKS = {
 "RELIANCE":"NSE_EQ|INE002A01018","TCS":"NSE_EQ|INE467B01029","HDFCBANK":"NSE_EQ|INE040A01034",
 "INFY":"NSE_EQ|INE009A01021","ICICIBANK":"NSE_EQ|INE090A01021","HINDUNILVR":"NSE_EQ|INE030A01027",
@@ -103,7 +98,6 @@ STOCKS = {
 
 tab1, tab2 = st.tabs(["🐋 WHALE TRAP", "📈 TOP 50 STOCKS"])
 
-# ============ TAB 1 - WHALE ============
 with tab1:
     st.subheader("🐋 Nifty 50 - Whale Trap")
     nifty_close = get_last_closing("NSE_INDEX|Nifty 50")
@@ -122,9 +116,13 @@ with tab1:
         c2.metric("Gap", f"{gap:+.2f}")
         c3.metric("VWAP", f"{vwap:,.2f}")
         c4.metric("Breakout", "UP ✅" if last_close >= vwap else "DOWN 🔻")
+        # --- CHART FIX - Plotly se seedha chart ---
         chart_df = df_n.tail(10).copy()
+        chart_df = chart_df.sort_values('time')
         chart_df['date'] = pd.to_datetime(chart_df['time']).dt.strftime('%d %b')
-        st.line_chart(chart_df.set_index('date')['close'])
+        fig = px.line(chart_df, x='date', y='close', markers=True, title='Nifty - Last 10 Days Closing')
+        fig.update_layout(yaxis_range=[chart_df['close'].min()-50, chart_df['close'].max()+50], xaxis_title='Date', yaxis_title='Close')
+        st.plotly_chart(fig, use_container_width=True)
         if last_close >= vwap and gap > 0:
             st.success("🐋 WHALE BUY TRAP - Upar ka trap ban raha hai")
         elif last_close < vwap and gap < 0:
@@ -134,7 +132,6 @@ with tab1:
     else:
         st.warning("Data nahi aaya, Reboot karo")
 
-# ============ TAB 2 - TOP 50 ============
 with tab2:
     st.subheader(f"📈 Nifty 50 - Top 5 Upar / Neeche + Gap + Breakout + VWAP")
     rows = []
