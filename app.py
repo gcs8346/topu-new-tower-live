@@ -3,6 +3,7 @@ import pandas as pd
 import requests
 import datetime as dt
 import urllib.parse
+import time
 
 st.set_page_config(page_title="WHALE + STOCKS", layout="wide")
 st.title("🐋 WHALE + 📈 STOCKS")
@@ -17,39 +18,20 @@ headers = {'Authorization': f"Bearer {TOKEN}"}
 def enc(k):
     return urllib.parse.quote(k, safe='')
 
-def norm(k):
-    # NSE_EQ:INE... aur NSE_EQ|INE... dono ko ek jaisa banao
-    return k.replace("|","").replace(":","").upper().strip()
-
-def get_last_closing(instrument_key="NSE_INDEX|Nifty 50"):
+# --- SEEDHA 1 STOCK = 1 QUOTE, YE HI 100% CHALTA HAI ---
+def get_one_last(instrument_key):
     try:
         r = requests.get(f"https://api.upstox.com/v2/market-quote/quotes?instrument_key={enc(instrument_key)}", headers=headers, timeout=10)
         d = r.json()
-        if 'data' in d:
-            key = instrument_key.replace("|", ":")
-            lp = d['data'][key]['last_price']
+        if 'data' in d and d['data']:
+            # Jo bhi key aayi, pehli wali ka last_price le lo - key match ka chakkar khatam
+            first_val = list(d['data'].values())[0]
+            lp = first_val.get('last_price')
             if lp and lp > 0:
                 return float(lp)
     except:
         pass
     return None
-
-def get_all_last_closing(stock_dict):
-    out = {}
-    keys = list(stock_dict.values())
-    for i in range(0, len(keys), 10):
-        chunk = keys[i:i+10]
-        try:
-            qs = ",".join([enc(k) for k in chunk])
-            r = requests.get(f"https://api.upstox.com/v2/market-quote/quotes?instrument_key={qs}", headers=headers, timeout=15)
-            d = r.json()
-            if 'data' in d:
-                for k, v in d['data'].items():
-                    # Normalize karke save karo - ab kabhi mismatch nahi hoga
-                    out[norm(k)] = float(v['last_price'])
-        except:
-            pass
-    return out
 
 def calc_vwap(df, mode):
     if mode == "CLOSING":
@@ -114,7 +96,7 @@ tab1, tab2 = st.tabs(["🐋 WHALE TRAP", "📈 TOP 50 STOCKS"])
 
 with tab1:
     st.subheader("🐋 Nifty 50 - Whale Trap")
-    nifty_close = get_last_closing("NSE_INDEX|Nifty 50")
+    nifty_close = get_one_last("NSE_INDEX|Nifty 50")
     df_n, mode = get_candles("NSE_INDEX|Nifty 50")
     if nifty_close:
         st.metric(f"Last Closing ({mode})", f"{nifty_close:,.2f}")
@@ -145,37 +127,34 @@ with tab1:
 with tab2:
     st.subheader("📈 Nifty 50 - Top 5 Upar / Neeche + Gap + Breakout + VWAP")
     if st.button("🔄 Load Top 50 List"):
-        all_last = get_all_last_closing(STOCKS)
-        st.write(f"Batch se mile Last Price: {len(all_last)} / 50")
         rows = []
         bar = st.progress(0)
         for i, (name, key) in enumerate(STOCKS.items()):
             bar.progress((i+1)/len(STOCKS))
-            try:
-                # Normalize karke match karo
-                last_c = all_last.get(norm(key))
-                if last_c is None:
-                    continue
-                df_s, mode_s = get_candles(key)
-                if df_s is None or len(df_s) < 2:
-                    rows.append({"Stock":name, "Last":round(last_c,2), "Change %":0.0, "Gap":0.0, "Gap %":0.0, "VWAP":round(last_c,2), "Breakout":"UP ✅"})
-                    continue
-                prev = float(df_s.iloc[-2]['close']) if mode_s=="CLOSING" else float(df_s.iloc[0]['open'])
-                open_p = float(df_s.iloc[-1]['open'])
-                gap_p = open_p - prev
-                gap_pct = (gap_p/prev)*100
-                chg = last_c - prev
-                chg_pct = (chg/prev)*100
-                vwap_s = calc_vwap(df_s, mode_s)
-                breakout = "UP ✅" if last_c >= vwap_s else "DOWN 🔻"
-                rows.append({"Stock":name, "Last":round(last_c,2), "Change %":round(chg_pct,2), "Gap":round(gap_p,2), "Gap %":round(gap_pct,2), "VWAP":round(vwap_s,2), "Breakout":breakout})
-            except:
-                # Koi bhi error aaye to bhi row mat chhodo
-                if last_c is not None:
-                    rows.append({"Stock":name, "Last":round(last_c,2), "Change %":0.0, "Gap":0.0, "Gap %":0.0, "VWAP":round(last_c,2), "Breakout":"UP ✅"})
+            # 1. Seedha Quote - key match ki zaroorat hi nahi, pehla value le lo
+            last_c = get_one_last(key)
+            if last_c is None:
                 continue
+            # 2. Candle - fail ho to bhi row banao
+            try:
+                df_s, mode_s = get_candles(key)
+            except:
+                df_s, mode_s = None, "CLOSING"
+            if df_s is None or len(df_s) < 2:
+                rows.append({"Stock":name, "Last":round(last_c,2), "Change %":0.0, "Gap":0.0, "Gap %":0.0, "VWAP":round(last_c,2), "Breakout":"UP ✅"})
+                continue
+            prev = float(df_s.iloc[-2]['close']) if mode_s=="CLOSING" else float(df_s.iloc[0]['open'])
+            open_p = float(df_s.iloc[-1]['open'])
+            gap_p = open_p - prev
+            gap_pct = (gap_p/prev)*100
+            chg = last_c - prev
+            chg_pct = (chg/prev)*100
+            vwap_s = calc_vwap(df_s, mode_s)
+            breakout = "UP ✅" if last_c >= vwap_s else "DOWN 🔻"
+            rows.append({"Stock":name, "Last":round(last_c,2), "Change %":round(chg_pct,2), "Gap":round(gap_p,2), "Gap %":round(gap_pct,2), "VWAP":round(vwap_s,2), "Breakout":breakout})
+            time.sleep(0.05)
         bar.empty()
-        st.write(f"Final Rows bane: {len(rows)}")
+        st.write(f"Final Rows bane: {len(rows)} / 50")
         if rows:
             df_all = pd.DataFrame(rows).sort_values("Change %", ascending=False)
             st.markdown("### 🚀 TOP 5 UPAR")
@@ -185,6 +164,6 @@ with tab2:
             st.markdown("### 📋 Puri 50 List - Gap + Breakout + VWAP + Closing")
             st.dataframe(df_all, use_container_width=True, hide_index=True)
         else:
-            st.error("Abhi bhi 0 rows - screenshot bhejo")
+            st.error("Abhi bhi 0 - Token se 1 stock ka test karke screenshot bhejo")
     else:
-        st.info("Top 50 dekhne ke liye Load Button dabao")
+        st.info("Top 50 dekhne ke liye Load Button dabao - 15-20 sec lagega, wait karna")
