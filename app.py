@@ -91,6 +91,11 @@ STOCKS = {
 "SBILIFE":"NSE_EQ|INE123W01016","HDFCLIFE":"NSE_EQ|INE795G01014","TECHM":"NSE_EQ|INE669C01036",
 "WIPRO":"NSE_EQ|INE075A01022","TATACONSUM":"NSE_EQ|INE192A01025","UPL":"NSE_EQ|INE628A01036",
 }
+            # --- COPY KARNE KE LIYE ---
+            st.markdown("### 📋 Copy Karne Ke Liye - Yaha Se Copy Karo")
+            copy_text = df_all.to_string(index=False)
+            st.code(copy_text, language="text")
+            st.download_button("📥 CSV Download Karo", data=df_all.to_csv(index=False).encode('utf-8'), file_name="top50.csv", mime="text/csv")
 
 tab1, tab2 = st.tabs(["🐋 WHALE TRAP", "📈 TOP 50 STOCKS"])
 
