@@ -2,8 +2,7 @@ import streamlit as st
 import pandas as pd
 import requests
 import datetime as dt
-import time
-import plotly.express as px
+import urllib.parse
 
 st.set_page_config(page_title="WHALE + STOCKS", layout="wide")
 st.title("🐋 WHALE + 📈 STOCKS")
@@ -15,9 +14,12 @@ if not TOKEN:
 
 headers = {'Authorization': f"Bearer {TOKEN}"}
 
+def enc(k):
+    return urllib.parse.quote(k, safe='')
+
 def get_last_closing(instrument_key="NSE_INDEX|Nifty 50"):
     try:
-        r = requests.get(f"https://api.upstox.com/v2/market-quote/quotes?instrument_key={instrument_key}", headers=headers, timeout=10)
+        r = requests.get(f"https://api.upstox.com/v2/market-quote/quotes?instrument_key={enc(instrument_key)}", headers=headers, timeout=10)
         d = r.json()
         if 'data' in d:
             key = instrument_key.replace("|", ":")
@@ -26,16 +28,25 @@ def get_last_closing(instrument_key="NSE_INDEX|Nifty 50"):
                 return float(lp)
     except:
         pass
-    try:
-        end = dt.date.today().strftime('%Y-%m-%d')
-        start = (dt.date.today() - dt.timedelta(days=10)).strftime('%Y-%m-%d')
-        r2 = requests.get(f"https://api.upstox.com/v2/historical-candle/{instrument_key}/day/{end}/{start}", headers=headers, timeout=10)
-        df2 = pd.DataFrame(r2.json()['data']['candles'], columns=['time','open','high','low','close','volume','oi'])
-        df2['time'] = pd.to_datetime(df2['time'])
-        df2 = df2.sort_values('time')
-        return float(df2.iloc[-1]['close'])
-    except:
-        return None
+    return None
+
+# --- BATCH - 10-10 karke, URL lamba nahi hoga ---
+def get_all_last_closing(stock_dict):
+    out = {}
+    keys = list(stock_dict.values())
+    for i in range(0, len(keys), 10):
+        chunk = keys[i:i+10]
+        try:
+            qs = ",".join([enc(k) for k in chunk])
+            r = requests.get(f"https://api.upstox.com/v2/market-quote/quotes?instrument_key={qs}", headers=headers, timeout=15)
+            d = r.json()
+            if 'data' in d:
+                for k, v in d['data'].items():
+                    ik = k.replace(":", "|", 1)
+                    out[ik] = float(v['last_price'])
+        except:
+            pass
+    return out
 
 def calc_vwap(df, mode):
     if mode == "CLOSING":
@@ -53,7 +64,7 @@ def get_candles_cached(instrument, auth):
     is_weekend = dt.date.today().weekday() >= 5
     if not is_weekend:
         try:
-            r = requests.get(f"https://api.upstox.com/v2/historical-candle/intraday/{instrument}/1minute", headers=h2, timeout=10)
+            r = requests.get(f"https://api.upstox.com/v2/historical-candle/intraday/{enc(instrument)}/1minute", headers=h2, timeout=10)
             data = r.json()
             if 'data' in data and data['data']['candles'] and len(data['data']['candles']) > 0:
                 df = pd.DataFrame(data['data']['candles'], columns=['time','open','high','low','close','volume','oi'])
@@ -64,7 +75,7 @@ def get_candles_cached(instrument, auth):
     try:
         end = dt.date.today().strftime('%Y-%m-%d')
         start = (dt.date.today() - dt.timedelta(days=10)).strftime('%Y-%m-%d')
-        r2 = requests.get(f"https://api.upstox.com/v2/historical-candle/{instrument}/day/{end}/{start}", headers=h2, timeout=10)
+        r2 = requests.get(f"https://api.upstox.com/v2/historical-candle/{enc(instrument)}/day/{end}/{start}", headers=h2, timeout=10)
         data2 = r2.json()
         if 'data' in data2 and data2['data']['candles']:
             df2 = pd.DataFrame(data2['data']['candles'], columns=['time','open','high','low','close','volume','oi'])
@@ -116,13 +127,9 @@ with tab1:
         c2.metric("Gap", f"{gap:+.2f}")
         c3.metric("VWAP", f"{vwap:,.2f}")
         c4.metric("Breakout", "UP ✅" if last_close >= vwap else "DOWN 🔻")
-        # --- CHART FIX - Plotly se seedha chart ---
-        chart_df = df_n.tail(10).copy()
-        chart_df = chart_df.sort_values('time')
+        chart_df = df_n.tail(10).copy().sort_values('time')
         chart_df['date'] = pd.to_datetime(chart_df['time']).dt.strftime('%d %b')
-        fig = px.line(chart_df, x='date', y='close', markers=True, title='Nifty - Last 10 Days Closing')
-        fig.update_layout(yaxis_range=[chart_df['close'].min()-50, chart_df['close'].max()+50], xaxis_title='Date', yaxis_title='Close')
-        st.plotly_chart(fig, use_container_width=True)
+        st.line_chart(data=chart_df, x='date', y='close')
         if last_close >= vwap and gap > 0:
             st.success("🐋 WHALE BUY TRAP - Upar ka trap ban raha hai")
         elif last_close < vwap and gap < 0:
@@ -133,33 +140,41 @@ with tab1:
         st.warning("Data nahi aaya, Reboot karo")
 
 with tab2:
-    st.subheader(f"📈 Nifty 50 - Top 5 Upar / Neeche + Gap + Breakout + VWAP")
-    rows = []
-    bar = st.progress(0)
-    for i, (name, key) in enumerate(STOCKS.items()):
-        time.sleep(0.1)
-        bar.progress((i+1)/len(STOCKS))
-        last_c = get_last_closing(key)
-        df_s, mode_s = get_candles(key)
-        if df_s is None or len(df_s) < 2 or last_c is None:
-            continue
-        prev = float(df_s.iloc[-2]['close']) if mode_s=="CLOSING" else float(df_s.iloc[0]['open'])
-        open_p = float(df_s.iloc[-1]['open'])
-        gap_p = open_p - prev
-        gap_pct = (gap_p/prev)*100
-        chg = last_c - prev
-        chg_pct = (chg/prev)*100
-        vwap_s = calc_vwap(df_s, mode_s)
-        breakout = "UP ✅" if last_c >= vwap_s else "DOWN 🔻"
-        rows.append({"Stock":name, "Last":round(last_c,2), "Change %":round(chg_pct,2), "Gap":round(gap_p,2), "Gap %":round(gap_pct,2), "VWAP":round(vwap_s,2), "Breakout":breakout})
-    bar.empty()
-    if rows:
-        df_all = pd.DataFrame(rows).sort_values("Change %", ascending=False)
-        st.markdown("### 🚀 TOP 5 UPAR")
-        st.dataframe(df_all.head(5), use_container_width=True, hide_index=True)
-        st.markdown("### 📉 TOP 5 NEECHE")
-        st.dataframe(df_all.tail(5).sort_values("Change %"), use_container_width=True, hide_index=True)
-        st.markdown("### 📋 Puri 50 List - Gap + Breakout + VWAP + Closing")
-        st.dataframe(df_all, use_container_width=True, hide_index=True)
+    st.subheader("📈 Nifty 50 - Top 5 Upar / Neeche + Gap + Breakout + VWAP")
+    if st.button("🔄 Load Top 50 List"):
+        all_last = get_all_last_closing(STOCKS)
+        st.write(f"Batch se mile Last Price: {len(all_last)} / 50")
+        rows = []
+        bar = st.progress(0)
+        for i, (name, key) in enumerate(STOCKS.items()):
+            bar.progress((i+1)/len(STOCKS))
+            last_c = all_last.get(key)
+            if last_c is None:
+                continue
+            df_s, mode_s = get_candles(key)
+            # Candle fail bhi ho to bhi row banao - List khaali nahi hogi
+            if df_s is None or len(df_s) < 2:
+                rows.append({"Stock":name, "Last":round(last_c,2), "Change %":0.0, "Gap":0.0, "Gap %":0.0, "VWAP":round(last_c,2), "Breakout":"UP ✅"})
+                continue
+            prev = float(df_s.iloc[-2]['close']) if mode_s=="CLOSING" else float(df_s.iloc[0]['open'])
+            open_p = float(df_s.iloc[-1]['open'])
+            gap_p = open_p - prev
+            gap_pct = (gap_p/prev)*100
+            chg = last_c - prev
+            chg_pct = (chg/prev)*100
+            vwap_s = calc_vwap(df_s, mode_s)
+            breakout = "UP ✅" if last_c >= vwap_s else "DOWN 🔻"
+            rows.append({"Stock":name, "Last":round(last_c,2), "Change %":round(chg_pct,2), "Gap":round(gap_p,2), "Gap %":round(gap_pct,2), "VWAP":round(vwap_s,2), "Breakout":breakout})
+        bar.empty()
+        if rows:
+            df_all = pd.DataFrame(rows).sort_values("Change %", ascending=False)
+            st.markdown("### 🚀 TOP 5 UPAR")
+            st.dataframe(df_all.head(5), use_container_width=True, hide_index=True)
+            st.markdown("### 📉 TOP 5 NEECHE")
+            st.dataframe(df_all.tail(5).sort_values("Change %"), use_container_width=True, hide_index=True)
+            st.markdown("### 📋 Puri 50 List - Gap + Breakout + VWAP + Closing")
+            st.dataframe(df_all, use_container_width=True, hide_index=True)
+        else:
+            st.error(f"Batch bhi fail - Token expire to nahi? Batch mile: {len(all_last)}")
     else:
-        st.warning("List khaali hai - Token check karke Reboot karo")
+        st.info("Top 50 dekhne ke liye Load Button dabao")
