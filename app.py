@@ -90,7 +90,29 @@ STOCKS = {
 "WIPRO":"NSE_EQ|INE075A01022","TATACONSUM":"NSE_EQ|INE192A01025","UPL":"NSE_EQ|INE628A01036",
 }
 
-tab1, tab2 = st.tabs(["🐋 WHALE TRAP", "📈 TOP 50 STOCKS"])
+# --- SIGNAL LOGIC - Ek jagah ---
+def make_signal(name, last, vwap, gap):
+    # BUY: Price VWAP se upar + Gap upar
+    if last >= vwap and gap > 0:
+        entry = round(last, 2)
+        sl = round(vwap, 2)
+        risk = entry - sl
+        if risk <= 0:
+            risk = entry * 0.005
+        target = round(entry + (risk * 2), 2)
+        return {"Stock": name, "Signal": "🟢 BUY", "Entry": entry, "Target": target, "Stoploss": sl, "Price": entry}
+    # SELL: Price VWAP se neeche + Gap neeche
+    if last < vwap and gap < 0:
+        entry = round(last, 2)
+        sl = round(vwap, 2)
+        risk = sl - entry
+        if risk <= 0:
+            risk = entry * 0.005
+        target = round(entry - (risk * 2), 2)
+        return {"Stock": name, "Signal": "🔴 SELL", "Entry": entry, "Target": target, "Stoploss": sl, "Price": entry}
+    return None
+
+tab1, tab2, tab3 = st.tabs(["🐋 WHALE TRAP", "📈 TOP 50 STOCKS", "🚨 SIGNAL"])
 
 with tab1:
     st.subheader("🐋 Nifty 50 - Whale Trap")
@@ -113,10 +135,9 @@ with tab1:
         chart_df = df_n.tail(10).copy().sort_values('time')
         chart_df['date'] = pd.to_datetime(chart_df['time']).dt.strftime('%d %b')
         st.line_chart(data=chart_df, x='date', y='close')
-        if last_close >= vwap and gap > 0:
-            st.success("🐋 WHALE BUY TRAP - Upar ka trap ban raha hai")
-        elif last_close < vwap and gap < 0:
-            st.error("🐋 WHALE SELL TRAP - Neeche ka trap ban raha hai")
+        sig = make_signal("NIFTY 50", last_close, vwap, gap)
+        if sig:
+            st.success(f"🚨 SIGNAL: {sig['Signal']} | Entry: {sig['Entry']} | Target: {sig['Target']} | Stoploss: {sig['Stoploss']}")
         else:
             st.info("No Clear Trap - Wait karo")
     else:
@@ -167,3 +188,42 @@ with tab2:
             st.error("Abhi bhi 0 rows")
     else:
         st.info("Top 50 dekhne ke liye Load Button dabao - 15-20 sec lagega, wait karna")
+
+with tab3:
+    st.subheader("🚨 SIGNAL - Entry / Target / Stoploss")
+    st.info("Signal tab me sirf wahi stock aayega jisme Whale Trap + VWAP Breakout dono confirm honge. Baaki stock yaha nahi dikhega.")
+    if st.button("🔄 Signal Nikalo"):
+        sig_rows = []
+        bar2 = st.progress(0)
+        for i, (name, key) in enumerate(STOCKS.items()):
+            bar2.progress((i+1)/len(STOCKS))
+            last_c = get_one_last(key)
+            if last_c is None:
+                continue
+            try:
+                df_s, mode_s = get_candles(key)
+            except:
+                df_s, mode_s = None, "CLOSING"
+            if df_s is None or len(df_s) < 2:
+                continue
+            prev = float(df_s.iloc[-2]['close']) if mode_s == "CLOSING" else float(df_s.iloc[0]['open'])
+            gap_p = float(df_s.iloc[-1]['open']) - prev
+            vwap_s = calc_vwap(df_s, mode_s)
+            sig = make_signal(name, last_c, vwap_s, gap_p)
+            if sig:
+                sig_rows.append(sig)
+            time.sleep(0.05)
+        bar2.empty()
+        if sig_rows:
+            df_sig = pd.DataFrame(sig_rows)
+            st.success(f"Total Signal Bane: {len(sig_rows)}")
+            st.markdown("### 🟢 BUY SIGNAL")
+            st.table(df_sig[df_sig['Signal'].str.contains("BUY")])
+            st.markdown("### 🔴 SELL SIGNAL")
+            st.table(df_sig[df_sig['Signal'].str.contains("SELL")])
+            st.markdown("### 📋 Copy Karne Ke Liye")
+            st.code(df_sig.to_string(index=False), language="text")
+        else:
+            st.warning("Abhi koi Signal nahi bana - Market me Trap clear nahi hai, wait karo")
+    else:
+        st.info("Signal dekhne ke liye upar wala Button dabao")
