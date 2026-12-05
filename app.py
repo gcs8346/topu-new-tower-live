@@ -14,9 +14,8 @@ if not TOKEN:
 
 headers = {'Authorization': f"Bearer {TOKEN}"}
 
-# ============ 1. LAST CLOSING - HAMESHA LAST TRADING DAY KA ============
+# ============ 1. LAST CLOSING ============
 def get_last_closing(instrument_key="NSE_INDEX|Nifty 50"):
-    # Quote API se - Saturday ko Friday ka, Monday ko Monday ka dega
     try:
         r = requests.get(f"https://api.upstox.com/v2/market-quote/quotes?instrument_key={instrument_key}", headers=headers, timeout=10)
         d = r.json()
@@ -27,7 +26,6 @@ def get_last_closing(instrument_key="NSE_INDEX|Nifty 50"):
                 return float(lp)
     except:
         pass
-    # Fail hua to Daily me se sabse latest row
     try:
         end = dt.date.today().strftime('%Y-%m-%d')
         start = (dt.date.today() - dt.timedelta(days=10)).strftime('%Y-%m-%d')
@@ -39,12 +37,24 @@ def get_last_closing(instrument_key="NSE_INDEX|Nifty 50"):
     except:
         return None
 
-# ============ 2. CANDLES - LIVE YA CLOSING ============
+# ============ 2. VWAP SAHI WALA ============
+def calc_vwap(df, mode):
+    # CLOSING me aakhri din ka (High+Low+Close)/3
+    if mode == "CLOSING":
+        lr = df.iloc[-1]
+        return float((lr['high'] + lr['low'] + lr['close']) / 3)
+    # LIVE me Cumulative VWAP
+    df = df.copy()
+    df['tp'] = (df['high'] + df['low'] + df['close']) / 3
+    if df['volume'].sum() > 0:
+        return float((df['tp'] * df['volume']).sum() / df['volume'].sum())
+    return float(df.iloc[-1]['close'])
+
+# ============ 3. CANDLES ============
 @st.cache_data(ttl=300)
 def get_candles_cached(instrument, auth):
     h2 = {'Authorization': auth}
     is_weekend = dt.date.today().weekday() >= 5
-    # Weekday hai to pehle LIVE Intraday try karo
     if not is_weekend:
         try:
             r = requests.get(f"https://api.upstox.com/v2/historical-candle/intraday/{instrument}/1minute", headers=h2, timeout=10)
@@ -55,7 +65,6 @@ def get_candles_cached(instrument, auth):
                 return df.sort_values('time'), "LIVE"
         except:
             pass
-    # Weekend ya Intraday khaali hai to Last Closing wala Daily lo
     try:
         end = dt.date.today().strftime('%Y-%m-%d')
         start = (dt.date.today() - dt.timedelta(days=10)).strftime('%Y-%m-%d')
@@ -72,7 +81,7 @@ def get_candles_cached(instrument, auth):
 def get_candles(instrument):
     return get_candles_cached(instrument, f"Bearer {TOKEN}")
 
-# ============ 3. NIFTY 50 LIST ============
+# ============ 4. NIFTY 50 ============
 STOCKS = {
 "RELIANCE":"NSE_EQ|INE002A01018","TCS":"NSE_EQ|INE467B01029","HDFCBANK":"NSE_EQ|INE040A01034",
 "INFY":"NSE_EQ|INE009A01021","ICICIBANK":"NSE_EQ|INE090A01021","HINDUNILVR":"NSE_EQ|INE030A01027",
@@ -107,16 +116,16 @@ with tab1:
         change = last_close - prev_close
         pct = (change/prev_close)*100
         gap = float(df_n.iloc[-1]['open']) - prev_close
-        # VWAP
-        df_n['tp'] = (df_n['high']+df_n['low']+df_n['close'])/3
-        vwap = (df_n['tp']*df_n['volume']).sum() / df_n['volume'].sum() if df_n['volume'].sum()>0 else last_close
+        vwap = calc_vwap(df_n, mode)
         c1, c2, c3, c4 = st.columns(4)
         c1.metric("Last Price", f"{last_close:,.2f}", f"{change:+.2f} ({pct:+.2f}%)")
         c2.metric("Gap", f"{gap:+.2f}")
         c3.metric("VWAP", f"{vwap:,.2f}")
-        c4.metric("Breakout", "UP ✅" if last_close > vwap else "DOWN 🔻")
-        st.line_chart(df_n.set_index('time')['close'])
-        if last_close > vwap and gap > 0:
+        c4.metric("Breakout", "UP ✅" if last_close >= vwap else "DOWN 🔻")
+        chart_df = df_n.tail(10).copy()
+        chart_df['date'] = pd.to_datetime(chart_df['time']).dt.strftime('%d %b')
+        st.line_chart(chart_df.set_index('date')['close'])
+        if last_close >= vwap and gap > 0:
             st.success("🐋 WHALE BUY TRAP - Upar ka trap ban raha hai")
         elif last_close < vwap and gap < 0:
             st.error("🐋 WHALE SELL TRAP - Neeche ka trap ban raha hai")
@@ -127,13 +136,12 @@ with tab1:
 
 # ============ TAB 2 - TOP 50 ============
 with tab2:
-    st.subheader(f"📈 Nifty 50 - Top 5 Upar / Neeche + Gap + Breakout + VWAP ({mode})")
+    st.subheader(f"📈 Nifty 50 - Top 5 Upar / Neeche + Gap + Breakout + VWAP")
     rows = []
     bar = st.progress(0)
     for i, (name, key) in enumerate(STOCKS.items()):
         time.sleep(0.1)
         bar.progress((i+1)/len(STOCKS))
-        # Last Closing se sahi rate lo
         last_c = get_last_closing(key)
         df_s, mode_s = get_candles(key)
         if df_s is None or len(df_s) < 2 or last_c is None:
@@ -144,9 +152,8 @@ with tab2:
         gap_pct = (gap_p/prev)*100
         chg = last_c - prev
         chg_pct = (chg/prev)*100
-        df_s['tp'] = (df_s['high']+df_s['low']+df_s['close'])/3
-        vwap_s = (df_s['tp']*df_s['volume']).sum() / df_s['volume'].sum() if df_s['volume'].sum()>0 else last_c
-        breakout = "UP ✅" if last_c > vwap_s else "DOWN 🔻"
+        vwap_s = calc_vwap(df_s, mode_s)
+        breakout = "UP ✅" if last_c >= vwap_s else "DOWN 🔻"
         rows.append({"Stock":name, "Last":round(last_c,2), "Change %":round(chg_pct,2), "Gap":round(gap_p,2), "Gap %":round(gap_pct,2), "VWAP":round(vwap_s,2), "Breakout":breakout})
     bar.empty()
     if rows:
