@@ -1,40 +1,65 @@
 import streamlit as st
 import pandas as pd
 import requests
-import plotly.graph_objects as go
-from datetime import datetime
 import datetime as dt
-from streamlit_autorefresh import st_autorefresh
+import time
 
-st.set_page_config(layout="wide", page_title="WHALE + STOCKS FULL")
-st.title("🐋 WHALE + 📈 STOCKS - FULL CODE (Koi Feature Kam Nahi)")
+st.set_page_config(page_title="WHALE + STOCKS", layout="wide")
+st.title("🐋 WHALE + 📈 STOCKS")
 
-st_autorefresh(interval=5*60*1000, key="full_final")
-
-TOKEN = st.sidebar.text_input("Upstox Token", type="password").strip()
+TOKEN = st.text_input("Upstox Token", type="password")
 if not TOKEN:
-    st.warning("Pehle Token daal sidebar me")
+    st.warning("Token daalo pehle")
     st.stop()
 
-headers = {'Authorization': f'Bearer {TOKEN}'}
+headers = {'Authorization': f"Bearer {TOKEN}"}
 
-# ===== AUTO CLOSING RATE WALA FUNCTION =====
-def get_candles(instrument):
+# ============ 1. LAST CLOSING - HAMESHA LAST TRADING DAY KA ============
+def get_last_closing(instrument_key="NSE_INDEX|Nifty 50"):
+    # Quote API se - Saturday ko Friday ka, Monday ko Monday ka dega
     try:
-        # 1. Pehle Aaj ka Live Intraday
-        r = requests.get(f"https://api.upstox.com/v2/historical-candle/intraday/{instrument}/1minute", headers=headers, timeout=10)
-        data = r.json()
-        if 'data' in data and data['data']['candles'] and len(data['data']['candles']) > 0:
-            df = pd.DataFrame(data['data']['candles'], columns=['time','open','high','low','close','volume','oi'])
-            df['time'] = pd.to_datetime(df['time'])
-            return df.sort_values('time'), "LIVE"
+        r = requests.get(f"https://api.upstox.com/v2/market-quote/quotes?instrument_key={instrument_key}", headers=headers, timeout=10)
+        d = r.json()
+        if 'data' in d:
+            key = instrument_key.replace("|", ":")
+            lp = d['data'][key]['last_price']
+            if lp and lp > 0:
+                return float(lp)
     except:
         pass
-    # 2. Agar Intraday khaali hai - To Pichle 7 Din me se Aakhri Closing Rate
+    # Fail hua to Daily me se sabse latest row
     try:
         end = dt.date.today().strftime('%Y-%m-%d')
-        start = (dt.date.today() - dt.timedelta(days=7)).strftime('%Y-%m-%d')
-        r2 = requests.get(f"https://api.upstox.com/v2/historical-candle/{instrument}/day/{end}/{start}", headers=headers, timeout=10)
+        start = (dt.date.today() - dt.timedelta(days=10)).strftime('%Y-%m-%d')
+        r2 = requests.get(f"https://api.upstox.com/v2/historical-candle/{instrument_key}/day/{end}/{start}", headers=headers, timeout=10)
+        df2 = pd.DataFrame(r2.json()['data']['candles'], columns=['time','open','high','low','close','volume','oi'])
+        df2['time'] = pd.to_datetime(df2['time'])
+        df2 = df2.sort_values('time')
+        return float(df2.iloc[-1]['close'])
+    except:
+        return None
+
+# ============ 2. CANDLES - LIVE YA CLOSING ============
+@st.cache_data(ttl=300)
+def get_candles_cached(instrument, auth):
+    h2 = {'Authorization': auth}
+    is_weekend = dt.date.today().weekday() >= 5
+    # Weekday hai to pehle LIVE Intraday try karo
+    if not is_weekend:
+        try:
+            r = requests.get(f"https://api.upstox.com/v2/historical-candle/intraday/{instrument}/1minute", headers=h2, timeout=10)
+            data = r.json()
+            if 'data' in data and data['data']['candles'] and len(data['data']['candles']) > 0:
+                df = pd.DataFrame(data['data']['candles'], columns=['time','open','high','low','close','volume','oi'])
+                df['time'] = pd.to_datetime(df['time'])
+                return df.sort_values('time'), "LIVE"
+        except:
+            pass
+    # Weekend ya Intraday khaali hai to Last Closing wala Daily lo
+    try:
+        end = dt.date.today().strftime('%Y-%m-%d')
+        start = (dt.date.today() - dt.timedelta(days=10)).strftime('%Y-%m-%d')
+        r2 = requests.get(f"https://api.upstox.com/v2/historical-candle/{instrument}/day/{end}/{start}", headers=h2, timeout=10)
         data2 = r2.json()
         if 'data' in data2 and data2['data']['candles']:
             df2 = pd.DataFrame(data2['data']['candles'], columns=['time','open','high','low','close','volume','oi'])
@@ -44,157 +69,93 @@ def get_candles(instrument):
         pass
     return None, "NO DATA"
 
-def get_ltp(instrument):
-    try:
-        r = requests.get(f"https://api.upstox.com/v2/market-quote/ltp?instrument_key={instrument}", headers=headers, timeout=5)
-        return list(r.json()['data'].values())[0]['last_price']
-    except:
-        return None
+def get_candles(instrument):
+    return get_candles_cached(instrument, f"Bearer {TOKEN}")
 
-def get_max_pain(spot):
-    try:
-        if spot is None: return None
-        return round(spot/100)*100
-    except:
-        return None
-
-def get_flexible_wall(df, spot):
-    if df is None or len(df)==0 or spot is None: return spot, spot, "WAIT", spot
-    recent = df.tail(20)
-    lows = sorted([x for x in recent['low'].tolist() if x <= spot+30], reverse=True)
-    highs = sorted([x for x in recent['high'].tolist() if x >= spot-30])
-    support = next((l for l in lows if l <= spot), round((spot-50)/50)*50)
-    resistance = next((h for h in highs if h >= spot), round((spot+50)/50)*50)
-    if abs(spot-support) <= abs(spot-resistance):
-        return support, resistance, "SUPPORT", support
-    else:
-        return support, resistance, "RESISTANCE", resistance
-
-if 'history' not in st.session_state:
-    st.session_state.history = []
-if 'last_trap' not in st.session_state:
-    st.session_state.last_trap = "⚪ WAIT - Beech me hai"
-    st.session_state.trap_count = 0
-    st.session_state.target = 0
-
-def add_history(signal, price):
-    now = dt.datetime.now().strftime("%d-%b %H:%M:%S")
-    if len(st.session_state.history)==0 or st.session_state.history[-1]['Signal'] != signal:
-        st.session_state.history.append({"Time": now, "Signal": signal, "Price": price})
+# ============ 3. NIFTY 50 LIST ============
+STOCKS = {
+"RELIANCE":"NSE_EQ|INE002A01018","TCS":"NSE_EQ|INE467B01029","HDFCBANK":"NSE_EQ|INE040A01034",
+"INFY":"NSE_EQ|INE009A01021","ICICIBANK":"NSE_EQ|INE090A01021","HINDUNILVR":"NSE_EQ|INE030A01027",
+"SBIN":"NSE_EQ|INE062A01020","BHARTIARTL":"NSE_EQ|INE397D01024","ITC":"NSE_EQ|INE154A01025",
+"LT":"NSE_EQ|INE018A01030","KOTAKBANK":"NSE_EQ|INE237A01028","AXISBANK":"NSE_EQ|INE238A01034",
+"ASIANPAINT":"NSE_EQ|INE021A01026","MARUTI":"NSE_EQ|INE585B01010","TITAN":"NSE_EQ|INE280A01028",
+"BAJFINANCE":"NSE_EQ|INE296A01024","HCLTECH":"NSE_EQ|INE860A01027","SUNPHARMA":"NSE_EQ|INE044A01036",
+"ULTRACEMCO":"NSE_EQ|INE481G01011","TATAMOTORS":"NSE_EQ|INE155A01022","POWERGRID":"NSE_EQ|INE752E01010",
+"NTPC":"NSE_EQ|INE733E01010","ONGC":"NSE_EQ|INE213A01029","TATASTEEL":"NSE_EQ|INE081A01020",
+"JSWSTEEL":"NSE_EQ|INE019A01038","COALINDIA":"NSE_EQ|INE522F01014","GRASIM":"NSE_EQ|INE047A01021",
+"ADANIENT":"NSE_EQ|INE423A01024","ADANIPORTS":"NSE_EQ|INE742F01042","HINDALCO":"NSE_EQ|INE038A01020",
+"BPCL":"NSE_EQ|INE029A01011","EICHERMOT":"NSE_EQ|INE066F01020","BRITANNIA":"NSE_EQ|INE216A01030",
+"DIVISLAB":"NSE_EQ|INE361B01024","DRREDDY":"NSE_EQ|INE089A01023","CIPLA":"NSE_EQ|INE059A01026",
+"APOLLOHOSP":"NSE_EQ|INE437A01024","BAJAJFINSV":"NSE_EQ|INE918I01026","HEROMOTOCO":"NSE_EQ|INE158A01026",
+"INDUSINDBK":"NSE_EQ|INE095A01012","M&M":"NSE_EQ|INE101A01026","NESTLEIND":"NSE_EQ|INE239A01016",
+"SBILIFE":"NSE_EQ|INE123W01016","HDFCLIFE":"NSE_EQ|INE795G01014","TECHM":"NSE_EQ|INE669C01036",
+"WIPRO":"NSE_EQ|INE075A01022","TATACONSUM":"NSE_EQ|INE192A01025","UPL":"NSE_EQ|INE628A01036",
+}
 
 tab1, tab2 = st.tabs(["🐋 WHALE TRAP", "📈 TOP 50 STOCKS"])
 
+# ============ TAB 1 - WHALE ============
 with tab1:
-    MAP = {"Nifty 50":"NSE_INDEX|Nifty 50","Nifty Bank":"NSE_INDEX|Nifty Bank","SENSEX":"BSE_INDEX|SENSEX","BANKEX":"BSE_INDEX|BANKEX","CRUDEOIL":"MCX_FO|573422"}
-    sel = st.selectbox("Index Chuno", list(MAP.keys()))
-    INST = MAP[sel]
-    df, mode = get_candles(INST)
-    ltp = get_ltp(INST)
-
-    if df is None or len(df) == 0:
-        st.warning("⚠️ Token Expire hai, Naya Token daal de. Code sahi hai.")
-        st.stop()
-
-    st.info(f"Mode: {mode} - {'🟢 LIVE Chal Raha Hai' if mode=='LIVE' else '🔴 Market Band Hai, Kal ka Closing Rate Dikh Raha Hai'}")
-
-    last = df.iloc[-1]
-    body = abs(last['close']-last['open'])
-    wick_up = last['high']-max(last['open'],last['close'])
-    wick_down = min(last['open'],last['close'])-last['low']
-    new_signal = None
-    entry = target = 0
-    BUFFER = 2.0
-    if wick_up > body*0.8 and body > 0.5:
-        entry = last['high']+BUFFER; target = entry-1.5
-        new_signal = f"🔴 PERFECT SELL TRAP @ {entry:.1f}"
-    elif wick_down > body*0.8 and body > 0.5:
-        entry = last['low']-BUFFER; target = entry+1.5
-        new_signal = f"🟢 PERFECT BUY TRAP @ {entry:.1f}"
-
-    if new_signal:
-        st.session_state.last_trap = new_signal
-        st.session_state.target = target
-        st.session_state.trap_count = 0
-        add_history(new_signal, round(ltp if ltp else last['close'],1))
-    else:
-        st.session_state.trap_count += 1
-
-    final = st.session_state.last_trap
-    if "TRAP" in final:
-        if st.session_state.trap_count == 0:
-            final += f" | TARGET: {st.session_state.target:.1f} (1.5 pt kaat le)"
+    st.subheader("🐋 Nifty 50 - Whale Trap")
+    nifty_close = get_last_closing("NSE_INDEX|Nifty 50")
+    df_n, mode = get_candles("NSE_INDEX|Nifty 50")
+    if nifty_close:
+        st.metric(f"Last Closing ({mode})", f"{nifty_close:,.2f}")
+    if df_n is not None and len(df_n) >= 2:
+        prev_close = float(df_n.iloc[-2]['close']) if mode=="CLOSING" else float(df_n.iloc[0]['open'])
+        last_close = float(df_n.iloc[-1]['close'])
+        change = last_close - prev_close
+        pct = (change/prev_close)*100
+        gap = float(df_n.iloc[-1]['open']) - prev_close
+        # VWAP
+        df_n['tp'] = (df_n['high']+df_n['low']+df_n['close'])/3
+        vwap = (df_n['tp']*df_n['volume']).sum() / df_n['volume'].sum() if df_n['volume'].sum()>0 else last_close
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("Last Price", f"{last_close:,.2f}", f"{change:+.2f} ({pct:+.2f}%)")
+        c2.metric("Gap", f"{gap:+.2f}")
+        c3.metric("VWAP", f"{vwap:,.2f}")
+        c4.metric("Breakout", "UP ✅" if last_close > vwap else "DOWN 🔻")
+        st.line_chart(df_n.set_index('time')['close'])
+        if last_close > vwap and gap > 0:
+            st.success("🐋 WHALE BUY TRAP - Upar ka trap ban raha hai")
+        elif last_close < vwap and gap < 0:
+            st.error("🐋 WHALE SELL TRAP - Neeche ka trap ban raha hai")
         else:
-            final += f" (Hold {st.session_state.trap_count} candle pehle) | TARGET: {st.session_state.target:.1f}"
-
-    st.info(f"⏰ Last Update: {datetime.now().strftime('%H:%M:%S')} | Auto refresh: 5 min")
-    if "SELL" in final: st.error(f"## {final}")
-    elif "BUY" in final: st.success(f"## {final}")
-    else: st.info(f"## {final}")
-
-    disp = ltp if ltp else last['close']
-    # Agar Market Band hai to Closing Rate hi dikhao
-    if mode == "CLOSING":
-        disp = last['close']
-    c1,c2,c3,c4 = st.columns(4)
-    c1.metric("LTP / Closing", f"{disp:.1f}")
-    c2.metric("Body", f"{body:.1f}")
-    c3.metric("Range", f"{(last['high']-last['low']):.1f}")
-    c4.metric("Candles", f"{len(df)}")
-
-    support, resistance, wall_type, wall = get_flexible_wall(df, disp)
-    max_pain = get_max_pain(disp)
-    c5,c6,c7 = st.columns(3)
-    c5.metric("🧱 Flexible Wall", f"{wall:.1f} ({wall_type})")
-    c6.metric("🟢 Support", f"{support:.1f} | 🔴 Resist {resistance:.1f}")
-    if max_pain:
-        c7.metric("🎯 Max Pain", f"{max_pain:.1f}", delta=f"{disp-max_pain:+.1f} Spot se doori")
-
-    fig = go.Figure(data=[go.Candlestick(x=df['time'], open=df['open'], high=df['high'], low=df['low'], close=df['close'])])
-    fig.add_hline(y=wall, line_dash="dash", line_color="yellow", annotation_text=f"Wall {wall:.1f}")
-    fig.add_hline(y=support, line_dash="dot", line_color="green", annotation_text=f"Support {support:.1f}")
-    fig.add_hline(y=resistance, line_dash="dot", line_color="red", annotation_text=f"Resist {resistance:.1f}")
-    if max_pain: fig.add_hline(y=max_pain, line_dash="solid", line_color="orange", annotation_text=f"Max Pain {max_pain:.1f}")
-    fig.update_layout(template="plotly_dark", xaxis_rangeslider_visible=False, height=500)
-    st.plotly_chart(fig, use_container_width=True)
-
-    st.markdown("### 📜 Aaj ki Signal History")
-    if len(st.session_state.history)>0: st.table(st.session_state.history)
-    else: st.write("Abhi tak koi Signal nahi bana")
-
-with tab2:
-    st.subheader("📈 Nifty 50 - Top 5 Upar / Neeche + Gap + Breakout + VWAP")
-    STOCKS = {
-        "RELIANCE":"NSE_EQ|INE002A01018","TCS":"NSE_EQ|INE467B01029","INFY":"NSE_EQ|INE009A01021","HDFCBANK":"NSE_EQ|INE040A01034","ICICIBANK":"NSE_EQ|INE090A01021",
-        "SBIN":"NSE_EQ|INE062A01020","TATAMOTORS":"NSE_EQ|INE155A01022","TATASTEEL":"NSE_EQ|INE081A01020","ADANIENT":"NSE_EQ|INE423A01024","ITC":"NSE_EQ|INE154A01025",
-        "LT":"NSE_EQ|INE018A01030","TITAN":"NSE_EQ|INE280A01028","AXISBANK":"NSE_EQ|INE238A01034","KOTAKBANK":"NSE_EQ|INE237A01028","BAJFINANCE":"NSE_EQ|INE296A01024",
-        "MARUTI":"NSE_EQ|INE585B01010","SUNPHARMA":"NSE_EQ|INE044A01036","ONGC":"NSE_EQ|INE213A01029","NTPC":"NSE_EQ|INE733E01010","POWERGRID":"NSE_EQ|INE752E01010",
-        "ULTRACEMCO":"NSE_EQ|INE481G01011","JSWSTEEL":"NSE_EQ|INE019A01038","HINDALCO":"NSE_EQ|INE038A01020","COALINDIA":"NSE_EQ|INE522F01014","BPCL":"NSE_EQ|INE029A01011",
-        "TATACONSUM":"NSE_EQ|INE192A01025","GRASIM":"NSE_EQ|INE047A01021","TECHM":"NSE_EQ|INE669C01036","WIPRO":"NSE_EQ|INE075A01022","HCLTECH":"NSE_EQ|INE860A01027",
-        "BHARTIARTL":"NSE_EQ|INE397D01024","ASIANPAINT":"NSE_EQ|INE021A01026","NESTLEIND":"NSE_EQ|INE239A01016","HINDUNILVR":"NSE_EQ|INE030A01027","BRITANNIA":"NSE_EQ|INE216A01030",
-        "EICHERMOT":"NSE_EQ|INE066A01021","HEROMOTOCO":"NSE_EQ|INE158A01026","BAJAJ-AUTO":"NSE_EQ|INE028A01039","M&M":"NSE_EQ|INE101A01026","ADANIPORTS":"NSE_EQ|INE742F01042",
-        "CIPLA":"NSE_EQ|INE059A01026","DRREDDY":"NSE_EQ|INE089A01023","DIVISLAB":"NSE_EQ|INE361A01024","APOLLOHOSP":"NSE_EQ|INE437A01024","TATAPOWER":"NSE_EQ|INE245A01021",
-        "HDFCLIFE":"NSE_EQ|INE795G01014","SBILIFE":"NSE_EQ|INE123W01011","INDUSINDBK":"NSE_EQ|INE095A01012","BAJAJFINSV":"NSE_EQ|INE918I01026","SHRIRAMFIN":"NSE_EQ|INE721A01047",
-    }
-    rows = []
-    for name, key in STOCKS.items():
-        cdf, cmode = get_candles(key)
-        if cdf is not None and len(cdf)>0:
-            o = cdf.iloc[0]['open']; c = cdf.iloc[-1]['close']; h = cdf['high'].max(); l = cdf['low'].min()
-            chg = (c-o)/o*100 if o!=0 else 0
-            gap = (o - cdf.iloc[1]['close'])/cdf.iloc[1]['close']*100 if len(cdf)>1 else 0
-            vwap = (cdf['close']*cdf['volume']).sum()/cdf['volume'].sum() if cdf['volume'].sum()>0 else c
-            breakout = "🚀 BREAKOUT" if c >= h*0.999 else ("📉 BREAKDOWN" if c <= l*1.001 else "➖ Range me")
-            rows.append({"Stock":name,"LTP / Closing":round(c,1),"Open":round(o,1),"Change %":round(chg,2),"Gap %":round(gap,2),"VWAP":round(vwap,1),"VWAP Signal":"🟢 Upar" if c>vwap else "🔴 Neeche","Breakout":breakout,"Mode":cmode})
-    if rows:
-        sdf = pd.DataFrame(rows).sort_values("Change %", ascending=False)
-        c1,c2 = st.columns(2)
-        with c1:
-            st.success("🚀 TOP 5 UPAR")
-            st.dataframe(sdf.head(5), use_container_width=True, hide_index=True)
-        with c2:
-            st.error("📉 TOP 5 NEECHE")
-            st.dataframe(sdf.tail(5).sort_values("Change %"), use_container_width=True, hide_index=True)
-        st.markdown("### 📋 Puri 50 List - Gap + Breakout + VWAP + Closing")
-        st.dataframe(sdf, use_container_width=True, height=650)
+            st.info("No Clear Trap - Wait karo")
     else:
-        st.warning("Stocks ka Data nahi aaya - Token Expire hai, Naya Token daal de")
+        st.warning("Data nahi aaya, Reboot karo")
+
+# ============ TAB 2 - TOP 50 ============
+with tab2:
+    st.subheader(f"📈 Nifty 50 - Top 5 Upar / Neeche + Gap + Breakout + VWAP ({mode})")
+    rows = []
+    bar = st.progress(0)
+    for i, (name, key) in enumerate(STOCKS.items()):
+        time.sleep(0.1)
+        bar.progress((i+1)/len(STOCKS))
+        # Last Closing se sahi rate lo
+        last_c = get_last_closing(key)
+        df_s, mode_s = get_candles(key)
+        if df_s is None or len(df_s) < 2 or last_c is None:
+            continue
+        prev = float(df_s.iloc[-2]['close']) if mode_s=="CLOSING" else float(df_s.iloc[0]['open'])
+        open_p = float(df_s.iloc[-1]['open'])
+        gap_p = open_p - prev
+        gap_pct = (gap_p/prev)*100
+        chg = last_c - prev
+        chg_pct = (chg/prev)*100
+        df_s['tp'] = (df_s['high']+df_s['low']+df_s['close'])/3
+        vwap_s = (df_s['tp']*df_s['volume']).sum() / df_s['volume'].sum() if df_s['volume'].sum()>0 else last_c
+        breakout = "UP ✅" if last_c > vwap_s else "DOWN 🔻"
+        rows.append({"Stock":name, "Last":round(last_c,2), "Change %":round(chg_pct,2), "Gap":round(gap_p,2), "Gap %":round(gap_pct,2), "VWAP":round(vwap_s,2), "Breakout":breakout})
+    bar.empty()
+    if rows:
+        df_all = pd.DataFrame(rows).sort_values("Change %", ascending=False)
+        st.markdown("### 🚀 TOP 5 UPAR")
+        st.dataframe(df_all.head(5), use_container_width=True, hide_index=True)
+        st.markdown("### 📉 TOP 5 NEECHE")
+        st.dataframe(df_all.tail(5).sort_values("Change %"), use_container_width=True, hide_index=True)
+        st.markdown("### 📋 Puri 50 List - Gap + Breakout + VWAP + Closing")
+        st.dataframe(df_all, use_container_width=True, hide_index=True)
+    else:
+        st.warning("List khaali hai - Token check karke Reboot karo")
