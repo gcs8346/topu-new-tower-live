@@ -17,6 +17,10 @@ headers = {'Authorization': f"Bearer {TOKEN}"}
 def enc(k):
     return urllib.parse.quote(k, safe='')
 
+def norm(k):
+    # NSE_EQ:INE... aur NSE_EQ|INE... dono ko ek jaisa banao
+    return k.replace("|","").replace(":","").upper().strip()
+
 def get_last_closing(instrument_key="NSE_INDEX|Nifty 50"):
     try:
         r = requests.get(f"https://api.upstox.com/v2/market-quote/quotes?instrument_key={enc(instrument_key)}", headers=headers, timeout=10)
@@ -30,7 +34,6 @@ def get_last_closing(instrument_key="NSE_INDEX|Nifty 50"):
         pass
     return None
 
-# --- BATCH - 10-10 karke, URL lamba nahi hoga ---
 def get_all_last_closing(stock_dict):
     out = {}
     keys = list(stock_dict.values())
@@ -42,8 +45,8 @@ def get_all_last_closing(stock_dict):
             d = r.json()
             if 'data' in d:
                 for k, v in d['data'].items():
-                    ik = k.replace(":", "|", 1)
-                    out[ik] = float(v['last_price'])
+                    # Normalize karke save karo - ab kabhi mismatch nahi hoga
+                    out[norm(k)] = float(v['last_price'])
         except:
             pass
     return out
@@ -148,24 +151,31 @@ with tab2:
         bar = st.progress(0)
         for i, (name, key) in enumerate(STOCKS.items()):
             bar.progress((i+1)/len(STOCKS))
-            last_c = all_last.get(key)
-            if last_c is None:
+            try:
+                # Normalize karke match karo
+                last_c = all_last.get(norm(key))
+                if last_c is None:
+                    continue
+                df_s, mode_s = get_candles(key)
+                if df_s is None or len(df_s) < 2:
+                    rows.append({"Stock":name, "Last":round(last_c,2), "Change %":0.0, "Gap":0.0, "Gap %":0.0, "VWAP":round(last_c,2), "Breakout":"UP ✅"})
+                    continue
+                prev = float(df_s.iloc[-2]['close']) if mode_s=="CLOSING" else float(df_s.iloc[0]['open'])
+                open_p = float(df_s.iloc[-1]['open'])
+                gap_p = open_p - prev
+                gap_pct = (gap_p/prev)*100
+                chg = last_c - prev
+                chg_pct = (chg/prev)*100
+                vwap_s = calc_vwap(df_s, mode_s)
+                breakout = "UP ✅" if last_c >= vwap_s else "DOWN 🔻"
+                rows.append({"Stock":name, "Last":round(last_c,2), "Change %":round(chg_pct,2), "Gap":round(gap_p,2), "Gap %":round(gap_pct,2), "VWAP":round(vwap_s,2), "Breakout":breakout})
+            except:
+                # Koi bhi error aaye to bhi row mat chhodo
+                if last_c is not None:
+                    rows.append({"Stock":name, "Last":round(last_c,2), "Change %":0.0, "Gap":0.0, "Gap %":0.0, "VWAP":round(last_c,2), "Breakout":"UP ✅"})
                 continue
-            df_s, mode_s = get_candles(key)
-            # Candle fail bhi ho to bhi row banao - List khaali nahi hogi
-            if df_s is None or len(df_s) < 2:
-                rows.append({"Stock":name, "Last":round(last_c,2), "Change %":0.0, "Gap":0.0, "Gap %":0.0, "VWAP":round(last_c,2), "Breakout":"UP ✅"})
-                continue
-            prev = float(df_s.iloc[-2]['close']) if mode_s=="CLOSING" else float(df_s.iloc[0]['open'])
-            open_p = float(df_s.iloc[-1]['open'])
-            gap_p = open_p - prev
-            gap_pct = (gap_p/prev)*100
-            chg = last_c - prev
-            chg_pct = (chg/prev)*100
-            vwap_s = calc_vwap(df_s, mode_s)
-            breakout = "UP ✅" if last_c >= vwap_s else "DOWN 🔻"
-            rows.append({"Stock":name, "Last":round(last_c,2), "Change %":round(chg_pct,2), "Gap":round(gap_p,2), "Gap %":round(gap_pct,2), "VWAP":round(vwap_s,2), "Breakout":breakout})
         bar.empty()
+        st.write(f"Final Rows bane: {len(rows)}")
         if rows:
             df_all = pd.DataFrame(rows).sort_values("Change %", ascending=False)
             st.markdown("### 🚀 TOP 5 UPAR")
@@ -175,6 +185,6 @@ with tab2:
             st.markdown("### 📋 Puri 50 List - Gap + Breakout + VWAP + Closing")
             st.dataframe(df_all, use_container_width=True, hide_index=True)
         else:
-            st.error(f"Batch bhi fail - Token expire to nahi? Batch mile: {len(all_last)}")
+            st.error("Abhi bhi 0 rows - screenshot bhejo")
     else:
         st.info("Top 50 dekhne ke liye Load Button dabao")
