@@ -143,8 +143,16 @@ def get_market_and_sectors_data():
             ltp, net_chg = info.get('last_price', 0), info.get('net_change', 0)
             prev_close = ltp - net_chg
             pct_chg = round((net_chg / prev_close) * 100, 2) if prev_close > 0 else 0
-            if net_chg > 0:
+            # --- FIX: Raat ko bhi Adv/Dec dikhane ke liye ---
+            # net_change pe bharosa mat karo, Price vs Prev Close se nikalo
+            prev_close = info.get('ohlc', {}).get('close', 0) or info.get('prev_close', 0)
+            if prev_close == 0:
+                prev_close = info.get('last_price', 0)
+
+            if last_price > prev_close:
                 adv += 1
+            elif last_price < prev_close:
+                dec += 1
                 if key in HEAVYWEIGHTS:
                     hw_green += 1
             elif net_chg < 0:
