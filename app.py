@@ -1,253 +1,340 @@
 import streamlit as st
-import pandas as pd
 import requests
-import datetime as dt
-import urllib.parse
+import pandas as pd
+import numpy as np
+import gzip
+import json
 import time
+from datetime import datetime, timedelta
+import pytz
 
-st.set_page_config(page_title="WHALE + STOCKS", layout="wide")
-st.title("🐋 WHALE + 📈 STOCKS")
+st.set_page_config(page_title="Pro Nifty & Sensex Live Scanner", layout="wide")
+IST = pytz.timezone('Asia/Kolkata')
 
-TOKEN = st.text_input("Upstox Token", type="password")
-if not TOKEN:
-    st.warning("Token daalo pehle")
-    st.stop()
+# --- FIX 1: Sahi URL ---
+UPSTOX_API = "https://api.upstox.com/v2"
+UPSTOX_ASSETS = "https://assets.upstox.com/market-quote/instruments/exchange"
+AUDIO_SRC = "https://actions.google.com/sounds/v1/alarms/beep_short.ogg"
 
-# --- EMA CHANGE BOX - Yaha Se Value Badlo ---
-st.markdown("### ⚙️ EMA Setting - Yaha Se Value Badlo")
-c1, c2, c3, c4 = st.columns(4)
-with c1:
-    EMA_FAST = st.number_input("EMA Fast", value=9, min_value=2, max_value=200, step=1)
-with c2:
-    EMA_SLOW = st.number_input("EMA Slow", value=21, min_value=2, max_value=200, step=1)
-with c3:
-    EMA_3 = st.number_input("EMA 3", value=50, min_value=2, max_value=300, step=1)
-with c4:
-    EMA_4 = st.number_input("EMA 4", value=200, min_value=2, max_value=300, step=1)
-st.info(f"Ab Signal banega: EMA Fast {EMA_FAST} / EMA Slow {EMA_SLOW} / EMA 3 {EMA_3} / EMA 4 {EMA_4} se")
-
-headers = {'Authorization': f"Bearer {TOKEN}"}
-
-def enc(k):
-    return urllib.parse.quote(k, safe='')
-
-def get_one_last(instrument_key):
+@st.cache_data(ttl=43200)
+def fetch_upstox_instruments():
+    defaults = {
+        "NIFTY": {"fut_key": "NSE_FO|43210", "expiry": datetime.now(IST).strftime("%Y-%m-%d")},
+        "SENSEX": {"fut_key": "BSE_FO|83210", "expiry": datetime.now(IST).strftime("%Y-%m-%d")}
+    }
     try:
-        r = requests.get(f"https://api.upstox.com/v2/market-quote/quotes?instrument_key={enc(instrument_key)}", headers=headers, timeout=10)
-        d = r.json()
-        if 'data' in d and d['data']:
-            first_val = list(d['data'].values())[0]
-            lp = first_val.get('last_price')
-            if lp and lp > 0:
-                return float(lp)
-    except:
+        nse_data = json.loads(gzip.decompress(requests.get(f"{UPSTOX_ASSETS}/NSE.json.gz", timeout=10).content))
+        bse_data = json.loads(gzip.decompress(requests.get(f"{UPSTOX_ASSETS}/BSE.json.gz", timeout=10).content))
+        today_ms = int(datetime.now(IST).replace(hour=0, minute=0, second=0, microsecond=0).timestamp() * 1000)
+        nifty_futs = [x for x in nse_data if x.get('name') == 'NIFTY' and x.get('instrument_type') == 'FUT' and x.get('expiry', 0) >= today_ms]
+        nifty_opts = [x for x in nse_data if x.get('name') == 'NIFTY' and x.get('instrument_type') in ['CE', 'PE'] and x.get('expiry', 0) >= today_ms]
+        if nifty_futs:
+            defaults["NIFTY"]["fut_key"] = sorted(nifty_futs, key=lambda x: x['expiry'])[0]['instrument_key']
+        if nifty_opts:
+            nearest_exp_ms = sorted(nifty_opts, key=lambda x: x['expiry'])[0]['expiry']
+            defaults["NIFTY"]["expiry"] = datetime.fromtimestamp(nearest_exp_ms / 1000, tz=IST).strftime("%Y-%m-%d")
+        sensex_futs = [x for x in bse_data if x.get('name') == 'SENSEX' and x.get('instrument_type') == 'FUT' and x.get('expiry', 0) >= today_ms]
+        sensex_opts = [x for x in bse_data if x.get('name') == 'SENSEX' and x.get('instrument_type') in ['CE', 'PE'] and x.get('expiry', 0) >= today_ms]
+        if sensex_futs:
+            defaults["SENSEX"]["fut_key"] = sorted(sensex_futs, key=lambda x: x['expiry'])[0]['instrument_key']
+        if sensex_opts:
+            nearest_sexp_ms = sorted(sensex_opts, key=lambda x: x['expiry'])[0]['expiry']
+            defaults["SENSEX"]["expiry"] = datetime.fromtimestamp(nearest_sexp_ms / 1000, tz=IST).strftime("%Y-%m-%d")
+    except Exception:
         pass
-    return None
+    return defaults
 
-def calc_vwap(df, mode):
-    if mode == "CLOSING":
-        lr = df.iloc[-1]
-        return float((lr['high'] + lr['low'] + lr['close']) / 3)
-    df = df.copy()
-    df['tp'] = (df['high'] + df['low'] + df['close']) / 3
-    if df['volume'].sum() > 0:
-        return float((df['tp'] * df['volume']).sum() / df['volume'].sum())
-    return float(df.iloc[-1]['close'])
+auto_keys = fetch_upstox_instruments()
 
-def calc_ema(series, period):
-    return series.ewm(span=period, adjust=False).mean().iloc[-1]
+with st.sidebar:
+    st.header("⚙️ स्कैनर सेटिंग्स")
+    access_token = st.text_input("🔑 Upstox Access Token डालें", type="password")
+    auto_refresh = st.toggle("🔄 लाइव ऑटो-रिफ्रेश (15 सेकंड)", value=True)
+    sound_alert = st.toggle("🔔 ब्रेकआउट साउंड अलर्ट", value=True)
+    with st.expander("🛠️ एडवांस / Expiry सेटिंग्स"):
+        nifty_fut = st.text_input("Nifty Futures Key", value=auto_keys["NIFTY"]["fut_key"])
+        nifty_exp = st.text_input("Nifty Expiry (YYYY-MM-DD)", value=auto_keys["NIFTY"]["expiry"])
+        sensex_fut = st.text_input("Sensex Futures Key", value=auto_keys["SENSEX"]["fut_key"])
+        sensex_exp = st.text_input("Sensex Expiry (YYYY-MM-DD)", value=auto_keys["SENSEX"]["expiry"])
 
-@st.cache_data(ttl=300)
-def get_candles_cached(instrument, auth):
-    h2 = {'Authorization': auth}
-    is_weekend = dt.date.today().weekday() >= 5
-    if not is_weekend:
-        try:
-            r = requests.get(f"https://api.upstox.com/v2/historical-candle/intraday/{enc(instrument)}/1minute", headers=h2, timeout=10)
-            data = r.json()
-            if 'data' in data and data['data']['candles'] and len(data['data']['candles']) > 0:
-                df = pd.DataFrame(data['data']['candles'], columns=['time','open','high','low','close','volume','oi'])
-                df['time'] = pd.to_datetime(df['time'])
-                return df.sort_values('time'), "LIVE"
-        except:
-            pass
-    try:
-        end = dt.date.today().strftime('%Y-%m-%d')
-        start = (dt.date.today() - dt.timedelta(days=10)).strftime('%Y-%m-%d')
-        r2 = requests.get(f"https://api.upstox.com/v2/historical-candle/{enc(instrument)}/day/{end}/{start}", headers=h2, timeout=10)
-        data2 = r2.json()
-        if 'data' in data2 and data2['data']['candles']:
-            df2 = pd.DataFrame(data2['data']['candles'], columns=['time','open','high','low','close','volume','oi'])
-            df2['time'] = pd.to_datetime(df2['time'])
-            return df2.sort_values('time'), "CLOSING"
-    except:
-        pass
-    return None, "NO DATA"
-
-def get_candles(instrument):
-    return get_candles_cached(instrument, f"Bearer {TOKEN}")
-
-STOCKS = {
-"RELIANCE":"NSE_EQ|INE002A01018","TCS":"NSE_EQ|INE467B01029","HDFCBANK":"NSE_EQ|INE040A01034",
-"INFY":"NSE_EQ|INE009A01021","ICICIBANK":"NSE_EQ|INE090A01021","HINDUNILVR":"NSE_EQ|INE030A01027",
-"SBIN":"NSE_EQ|INE062A01020","BHARTIARTL":"NSE_EQ|INE397D01024","ITC":"NSE_EQ|INE154A01025",
-"LT":"NSE_EQ|INE018A01030","KOTAKBANK":"NSE_EQ|INE237A01028","AXISBANK":"NSE_EQ|INE238A01034",
-"ASIANPAINT":"NSE_EQ|INE021A01026","MARUTI":"NSE_EQ|INE585B01010","TITAN":"NSE_EQ|INE280A01028",
-"BAJFINANCE":"NSE_EQ|INE296A01024","HCLTECH":"NSE_EQ|INE860A01027","SUNPHARMA":"NSE_EQ|INE044A01036",
-"ULTRACEMCO":"NSE_EQ|INE481G01011","TATAMOTORS":"NSE_EQ|INE155A01022","POWERGRID":"NSE_EQ|INE752E01010",
-"NTPC":"NSE_EQ|INE733E01010","ONGC":"NSE_EQ|INE213A01029","TATASTEEL":"NSE_EQ|INE081A01020",
-"JSWSTEEL":"NSE_EQ|INE019A01038","COALINDIA":"NSE_EQ|INE522F01014","GRASIM":"NSE_EQ|INE047A01021",
-"ADANIENT":"NSE_EQ|INE423A01024","ADANIPORTS":"NSE_EQ|INE742F01042","HINDALCO":"NSE_EQ|INE038A01020",
-"BPCL":"NSE_EQ|INE029A01011","EICHERMOT":"NSE_EQ|INE066F01020","BRITANNIA":"NSE_EQ|INE216A01030",
-"DIVISLAB":"NSE_EQ|INE361B01024","DRREDDY":"NSE_EQ|INE089A01023","CIPLA":"NSE_EQ|INE059A01026",
-"APOLLOHOSP":"NSE_EQ|INE437A01024","BAJAJFINSV":"NSE_EQ|INE918I01026","HEROMOTOCO":"NSE_EQ|INE158A01026",
-"INDUSINDBK":"NSE_EQ|INE095A01012","M&M":"NSE_EQ|INE101A01026","NESTLEIND":"NSE_EQ|INE239A01016",
-"SBILIFE":"NSE_EQ|INE123W01016","HDFCLIFE":"NSE_EQ|INE795G01014","TECHM":"NSE_EQ|INE669C01036",
-"WIPRO":"NSE_EQ|INE075A01022","TATACONSUM":"NSE_EQ|INE192A01025","UPL":"NSE_EQ|INE628A01036",
+CONFIG = {
+    "NIFTY": {"spot_key": "NSE_INDEX|Nifty 50", "fut_key": nifty_fut, "expiry": nifty_exp, "strike_step": 50, "max_range": 55, "gamma_threshold": 0.0020},
+    "SENSEX": {"spot_key": "BSE_INDEX|SENSEX", "fut_key": sensex_fut, "expiry": sensex_exp, "strike_step": 100, "max_range": 160, "gamma_threshold": 0.0008}
 }
+HEADERS = {'Accept': 'application/json', 'Authorization': f'Bearer {access_token.strip()}'}
+SECTOR_KEYS = {"India VIX": "NSE_INDEX|India VIX", "Bank Nifty": "NSE_INDEX|Nifty Bank", "Nifty IT": "NSE_INDEX|Nifty IT", "FinNifty": "NSE_INDEX|Nifty Fin Service"}
+HEAVYWEIGHTS = ["NSE_EQ|INE040A01034", "NSE_EQ|INE002A01018", "NSE_EQ|INE090A01021", "NSE_EQ|INE009A01021"]
+NIFTY_50_KEYS = list(set([
+    "NSE_EQ|INE423A01024", "NSE_EQ|INE742F01042", "NSE_EQ|INE021A01026", "NSE_EQ|INE238A01034",
+    "NSE_EQ|INE917I01010", "NSE_EQ|INE296A01024", "NSE_EQ|INE918I01026", "NSE_EQ|INE028A01039",
+    "NSE_EQ|INE002A01018", "NSE_EQ|INE397D01024", "NSE_EQ|INE216A01030", "NSE_EQ|INE059A01026",
+    "NSE_EQ|INE522F01014", "NSE_EQ|INE089A01023", "NSE_EQ|INE155A01022", "NSE_EQ|INE066A01021",
+    "NSE_EQ|INE123W01016", "NSE_EQ|INE860A01027", "NSE_EQ|INE040A01034", "NSE_EQ|INE795G01014",
+    "NSE_EQ|INE038A01020", "NSE_EQ|INE030A01027", "NSE_EQ|INE090A01021", "NSE_EQ|INE095A01012",
+    "NSE_EQ|INE009A01021", "NSE_EQ|INE154A01025", "NSE_EQ|INE019A01038", "NSE_EQ|INE237A01028",
+    "NSE_EQ|INE018A01030", "NSE_EQ|INE101A01026", "NSE_EQ|INE585B01010", "NSE_EQ|INE239A01024",
+    "NSE_EQ|INE733E01010", "NSE_EQ|INE769A01020", "NSE_EQ|INE752E01010", "NSE_EQ|INE192R01011",
+    "NSE_EQ|INE467B01029", "NSE_EQ|INE062A01020", "NSE_EQ|INE044A01036", "NSE_EQ|INE669C01036",
+    "NSE_EQ|INE280A01028", "NSE_EQ|INE192A01025", "NSE_EQ|INE081A01020", "NSE_EQ|INE685A01028",
+    "NSE_EQ|INE481G01011", "NSE_EQ|INE628A01036", "NSE_EQ|INE075A01022"
+]))
+if 'oi_history' not in st.session_state:
+    st.session_state.oi_history = {}
+def play_beep():
+    st.components.v1.html(f'<audio autoplay><source src="{AUDIO_SRC}" type="audio/ogg"></audio>', height=0)
 
-def make_signal(name, last, vwap, gap, ema_fast_val, ema_slow_val):
-    if last >= vwap and gap > 0 and ema_fast_val >= ema_slow_val:
-        entry = round(last, 2)
-        sl = round(min(vwap, ema_slow_val), 2)
-        risk = entry - sl
-        if risk <= 0:
-            risk = entry * 0.005
-        target = round(entry + (risk * 2), 2)
-        return {"Stock": name, "Signal": "🟢 BUY", "Entry": entry, "Target": target, "Stoploss": sl, "Price": entry, f"EMA {EMA_FAST}": round(ema_fast_val,2), f"EMA {EMA_SLOW}": round(ema_slow_val,2)}
-    if last < vwap and gap < 0 and ema_fast_val < ema_slow_val:
-        entry = round(last, 2)
-        sl = round(max(vwap, ema_slow_val), 2)
-        risk = sl - entry
-        if risk <= 0:
-            risk = entry * 0.005
-        target = round(entry - (risk * 2), 2)
-        return {"Stock": name, "Signal": "🔴 SELL", "Entry": entry, "Target": target, "Stoploss": sl, "Price": entry, f"EMA {EMA_FAST}": round(ema_fast_val,2), f"EMA {EMA_SLOW}": round(ema_slow_val,2)}
-    return None
-
-tab1, tab2, tab3 = st.tabs(["🐋 WHALE TRAP", "📈 TOP 50 STOCKS", "🚨 SIGNAL"])
-
-with tab1:
-    st.subheader("🐋 Nifty 50 - Whale Trap + EMA")
-    nifty_close = get_one_last("NSE_INDEX|Nifty 50")
-    df_n, mode = get_candles("NSE_INDEX|Nifty 50")
-    if nifty_close:
-        st.metric(f"Last Closing ({mode})", f"{nifty_close:,.2f}")
-    if df_n is not None and len(df_n) >= 2:
-        prev_close = float(df_n.iloc[-2]['close']) if mode=="CLOSING" else float(df_n.iloc[0]['open'])
-        last_close = float(df_n.iloc[-1]['close'])
-        change = last_close - prev_close
-        pct = (change/prev_close)*100
-        gap = float(df_n.iloc[-1]['open']) - prev_close
-        vwap = calc_vwap(df_n, mode)
-        ema_f = calc_ema(df_n['close'], EMA_FAST)
-        ema_s = calc_ema(df_n['close'], EMA_SLOW)
-        ema_50 = calc_ema(df_n['close'], EMA_3)
-        ema_200 = calc_ema(df_n['close'], EMA_4)
-        c1, c2, c3, c4, c5, c6 = st.columns(6)
-        c1.metric("Last Price", f"{last_close:,.2f}", f"{change:+.2f} ({pct:+.2f}%)")
-        c2.metric("Gap", f"{gap:+.2f}")
-        c3.metric("VWAP", f"{vwap:,.2f}")
-        c4.metric(f"EMA {EMA_FAST}", f"{ema_f:,.2f}")
-        c5.metric(f"EMA {EMA_SLOW}", f"{ema_s:,.2f}")
-        c6.metric("Breakout", "UP ✅" if last_close >= vwap else "DOWN 🔻")
-        st.write(f"EMA {EMA_3}: {ema_50:,.2f} | EMA {EMA_4}: {ema_200:,.2f}")
-        chart_df = df_n.tail(10).copy().sort_values('time')
-        chart_df['date'] = pd.to_datetime(chart_df['time']).dt.strftime('%d %b')
-        st.line_chart(data=chart_df, x='date', y='close')
-        sig = make_signal("NIFTY 50", last_close, vwap, gap, ema_f, ema_s)
-        if sig:
-            st.success(f"🚨 SIGNAL: {sig['Signal']} | Entry: {sig['Entry']} | Target: {sig['Target']} | Stoploss: {sig['Stoploss']}")
-        else:
-            st.info("No Clear Trap - Wait karo")
+# --- SMART MONEY + VOLUME ---
+def smart_money(price, prev_price, oi, prev_oi):
+    if price > prev_price and oi > prev_oi:
+        return "🟢 Smart IN"
+    elif price < prev_price and oi > prev_oi:
+        return "🔴 Smart OUT"
+    elif price > prev_price and oi < prev_oi:
+        return "🟡 Covering"
     else:
-        st.warning("Data nahi aaya, Reboot karo")
-
-with tab2:
-    st.subheader("📈 Nifty 50 - Top 5 Upar / Neeche + Gap + Breakout + VWAP + EMA")
-    if st.button("🔄 Load Top 50 List"):
-        rows = []
-        bar = st.progress(0)
-        for i, (name, key) in enumerate(STOCKS.items()):
-            bar.progress((i+1)/len(STOCKS))
-            last_c = get_one_last(key)
-            if last_c is None:
-                continue
-            try:
-                df_s, mode_s = get_candles(key)
-            except:
-                df_s, mode_s = None, "CLOSING"
-            if df_s is None or len(df_s) < 2:
-                rows.append({"Stock": name, "Last": round(last_c, 2), "Change %": 0.0, "Gap": 0.0, "Gap %": 0.0, "VWAP": round(last_c, 2), f"EMA {EMA_FAST}": round(last_c,2), f"EMA {EMA_SLOW}": round(last_c,2), "Breakout": "UP ✅"})
-                continue
-            prev = float(df_s.iloc[-2]['close']) if mode_s == "CLOSING" else float(df_s.iloc[0]['open'])
-            open_p = float(df_s.iloc[-1]['open'])
-            gap_p = open_p - prev
-            gap_pct = (gap_p/prev)*100
-            chg = last_c - prev
-            chg_pct = (chg/prev)*100
-            vwap_s = calc_vwap(df_s, mode_s)
-            ema_f_s = calc_ema(df_s['close'], EMA_FAST)
-            ema_s_s = calc_ema(df_s['close'], EMA_SLOW)
-            breakout = "UP ✅" if last_c >= vwap_s else "DOWN 🔻"
-            rows.append({"Stock": name, "Last": round(last_c, 2), "Change %": round(chg_pct, 2), "Gap": round(gap_p, 2), "Gap %": round(gap_pct, 2), "VWAP": round(vwap_s, 2), f"EMA {EMA_FAST}": round(ema_f_s,2), f"EMA {EMA_SLOW}": round(ema_s_s,2), "Breakout": breakout})
-            time.sleep(0.05)
-        bar.empty()
-        st.write(f"Final Rows bane: {len(rows)} / 50")
-        if rows:
-            df_all = pd.DataFrame(rows).sort_values("Change %", ascending=False)
-            st.markdown("### 🚀 TOP 5 UPAR")
-            st.table(df_all.head(5))
-            st.markdown("### 📉 TOP 5 NEECHE")
-            st.table(df_all.tail(5).sort_values("Change %"))
-            st.markdown("### 📋 Puri 50 List - Gap + Breakout + VWAP + EMA + Closing")
-            st.table(df_all)
-            st.markdown("### 📋 Copy Karne Ke Liye - Yaha Se Copy Karo")
-            copy_text = df_all.to_string(index=False)
-            st.code(copy_text, language="text")
-            st.download_button("📥 CSV Download Karo", data=df_all.to_csv(index=False).encode('utf-8'), file_name="top50.csv", mime="text/csv")
-        else:
-            st.error("Abhi bhi 0 rows")
+        return "⚪ Bhag rahe"
+def volume_signal(volume, avg_volume):
+    if volume > 2 * avg_volume:
+        return "🔥 Vol 2x"
     else:
-        st.info("Top 50 dekhne ke liye Load Button dabao - 15-20 sec lagega, wait karna")
+        return ""
 
-with tab3:
-    st.subheader("🚨 SIGNAL - Entry / Target / Stoploss + EMA")
-    st.info(f"Signal ab isse banega: VWAP + Gap + EMA {EMA_FAST} > EMA {EMA_SLOW} = BUY, Ulta = SELL")
-    if st.button("🔄 Signal Nikalo"):
-        sig_rows = []
-        bar2 = st.progress(0)
-        for i, (name, key) in enumerate(STOCKS.items()):
-            bar2.progress((i+1)/len(STOCKS))
-            last_c = get_one_last(key)
-            if last_c is None:
+@st.cache_data(ttl=3600)
+def get_previous_day_hl(instrument_key, token):
+    encoded_key = requests.utils.quote(instrument_key, safe='')
+    to_date = datetime.now(IST).strftime("%Y-%m-%d")
+    from_date = (datetime.now(IST) - timedelta(days=10)).strftime("%Y-%m-%d")
+    url = f"{UPSTOX_API}/historical-candle/{encoded_key}/day/{to_date}/{from_date}"
+    headers = {'Accept': 'application/json', 'Authorization': f'Bearer {token.strip()}'}
+    try:
+        res = requests.get(url, headers=headers, timeout=8).json()
+        if res.get('status') == 'success' and res.get('data', {}).get('candles'):
+            today_str = datetime.now(IST).strftime("%Y-%m-%d")
+            for c in res['data']['candles']:
+                if not c[0].startswith(today_str):
+                    return round(c[2], 2), round(c[3], 2)
+    except Exception:
+        pass
+    return None, None
+
+def get_market_and_sectors_data():
+    all_keys = NIFTY_50_KEYS + list(SECTOR_KEYS.values())
+    url = f"{UPSTOX_API}/market-quote/quotes"
+    try:
+        res = requests.get(url, headers=HEADERS, params={'instrument_key': ",".join(all_keys)}, timeout=8).json()
+    except Exception as e:
+        return pd.DataFrame(), 0, 0, 0, {}, f"API कनेक्शन एरर: {e}"
+    stocks_list, sectors_data = [], {}
+    adv, dec, hw_green = 0, 0, 0
+    if res.get('status') == 'success':
+        data_dict = res.get('data', {})
+        for sec_name, sec_key in SECTOR_KEYS.items():
+            info = data_dict.get(sec_key) or data_dict.get(sec_key.replace('|', ':'))
+            if info:
+                ltp, net_chg = info.get('last_price', 0), info.get('net_change', 0)
+                prev_close = ltp - net_chg
+                pct = round((net_chg / prev_close) * 100, 2) if prev_close > 0 else 0
+                sectors_data[sec_name] = {"ltp": round(ltp, 2), "pct": pct}
+        for key, info in data_dict.items():
+            # --- FIX 2: key se check, inst_token se nahi ---
+            if key not in NIFTY_50_KEYS:
                 continue
-            try:
-                df_s, mode_s = get_candles(key)
-            except:
-                df_s, mode_s = None, "CLOSING"
-            if df_s is None or len(df_s) < 2:
-                continue
-            prev = float(df_s.iloc[-2]['close']) if mode_s == "CLOSING" else float(df_s.iloc[0]['open'])
-            gap_p = float(df_s.iloc[-1]['open']) - prev
-            vwap_s = calc_vwap(df_s, mode_s)
-            ema_f_s = calc_ema(df_s['close'], EMA_FAST)
-            ema_s_s = calc_ema(df_s['close'], EMA_SLOW)
-            sig = make_signal(name, last_c, vwap_s, gap_p, ema_f_s, ema_s_s)
-            if sig:
-                sig_rows.append(sig)
-            time.sleep(0.05)
-        bar2.empty()
-        if sig_rows:
-            df_sig = pd.DataFrame(sig_rows)
-            st.success(f"Total Signal Bane: {len(sig_rows)}")
-            st.markdown("### 🟢 BUY SIGNAL")
-            st.table(df_sig[df_sig['Signal'].str.contains("BUY")])
-            st.markdown("### 🔴 SELL SIGNAL")
-            st.table(df_sig[df_sig['Signal'].str.contains("SELL")])
-            st.markdown("### 📋 Copy Karne Ke Liye")
-            st.code(df_sig.to_string(index=False), language="text")
-        else:
-            st.warning("Abhi koi Signal nahi bana - Market me Trap clear nahi hai, wait karo")
+            symbol = info.get('symbol', key.split('|')[-1])
+            ltp, net_chg = info.get('last_price', 0), info.get('net_change', 0)
+            prev_close = ltp - net_chg
+            pct_chg = round((net_chg / prev_close) * 100, 2) if prev_close > 0 else 0
+            if net_chg > 0:
+                adv += 1
+                if key in HEAVYWEIGHTS:
+                    hw_green += 1
+            elif net_chg < 0:
+                dec += 1
+            stocks_list.append({"Stock": symbol, "LTP": ltp, "Change %": pct_chg})
+        df_stocks = pd.DataFrame(stocks_list)
+        if not df_stocks.empty:
+            df_stocks = df_stocks.sort_values(by="Change %", ascending=False).reset_index(drop=True)
+        return df_stocks, adv, dec, hw_green, sectors_data, None
     else:
-        st.info("Signal dekhne ke liye upar wala Button dabao")
+        err_msg = res.get('errors', [{}])[0].get('message', 'टोकन अमान्य या एक्सपायर हो गया है')
+        return pd.DataFrame(), 0, 0, 0, {}, err_msg
+
+def get_5m_candles(instrument_key, is_futures=False):
+    encoded_key = requests.utils.quote(instrument_key, safe='')
+    url = f"{UPSTOX_API}/historical-candle/intraday/{encoded_key}/1minute"
+    try:
+        res = requests.get(url, headers=HEADERS, timeout=8).json()
+    except Exception:
+        return pd.DataFrame()
+    if res.get('status') == 'success' and res.get('data', {}).get('candles'):
+        df = pd.DataFrame(res['data']['candles'], columns=['timestamp', 'open', 'high', 'low', 'close', 'volume', 'oi'])
+        df['timestamp'] = pd.to_datetime(df['timestamp'])
+        df = df.sort_values('timestamp').reset_index(drop=True).set_index('timestamp')
+        df_5m = df.resample('5min').agg({'open': 'first', 'high': 'max', 'low': 'min', 'close': 'last', 'volume': 'sum', 'oi': 'last'}).dropna()
+        if df_5m.empty:
+            return df_5m
+        if is_futures:
+            tp = (df_5m['high'] + df_5m['low'] + df_5m['close']) / 3
+            cum_vol = df_5m['volume'].cumsum()
+            df_5m['VWAP'] = np.where(cum_vol > 0, (tp * df_5m['volume']).cumsum() / cum_vol, df_5m['close'])
+        delta = df_5m['close'].diff()
+        gain = (delta.where(delta > 0, 0)).rolling(window=14).mean()
+        loss = (-delta.where(delta < 0, 0)).rolling(window=14).mean()
+        df_5m['RSI'] = 100 - (100 / (1 + (gain / loss)))
+        df_5m['EMA9'] = df_5m['close'].ewm(span=9, adjust=False).mean()
+        df_5m['EMA20'] = df_5m['close'].ewm(span=20, adjust=False).mean()
+        tr = pd.concat([df_5m['high'] - df_5m['low'], np.abs(df_5m['high'] - df_5m['close'].shift()), np.abs(df_5m['low'] - df_5m['close'].shift())], axis=1).max(axis=1)
+        up_move, down_move = df_5m['high'] - df_5m['high'].shift(), df_5m['low'].shift() - df_5m['low']
+        plus_dm = np.where((up_move > down_move) & (up_move > 0), up_move, 0.0)
+        minus_dm = np.where((down_move > up_move) & (down_move > 0), down_move, 0.0)
+        tr_smooth = tr.rolling(window=14).sum()
+        plus_di = 100 * (pd.Series(plus_dm, index=df_5m.index).rolling(window=14).sum() / tr_smooth)
+        minus_di = 100 * (pd.Series(minus_dm, index=df_5m.index).rolling(window=14).sum() / tr_smooth)
+        df_5m['ADX'] = ((np.abs(plus_di - minus_di) / (plus_di + minus_di)) * 100).rolling(window=14).mean()
+        return df_5m
+    return pd.DataFrame()
+
+def analyze_index(name, cfg, adv, dec, hw_green, token):
+    spot_df = get_5m_candles(cfg['spot_key'], is_futures=False)
+    fut_df = get_5m_candles(cfg['fut_key'], is_futures=True)
+    pdh, pdl = get_previous_day_hl(cfg['spot_key'], token)
+    if len(spot_df) < 15 or len(fut_df) < 10:
+        return {"status": "waiting", "msg": "पर्याप्त कैंडल डेटा नहीं है (बाज़ार बंद हो सकता है या शुरुआती 75 मिनट पूरे नहीं हुए हैं)..."}
+    closed_candle, closed_fut = spot_df.iloc[-2], fut_df.iloc[-2]
+    day_high, day_low = round(spot_df['high'].max(), 2), round(spot_df['low'].min(), 2)
+    orb_df = spot_df.between_time('09:15', '09:29')
+    orb_high = round(orb_df['high'].max(), 2) if not orb_df.empty else day_high
+    orb_low = round(orb_df['low'].min(), 2) if not orb_df.empty else day_low
+    window = spot_df.iloc[-8:-2]
+    r_high, r_low = window['high'].max(), window['low'].min()
+    r_size = round(r_high - r_low, 1)
+    avg_vol = fut_df['volume'].iloc[-8:-2].mean()
+    vol_spike = closed_fut['volume'] > (avg_vol * 1.5)
+    above_vwap = closed_fut['close'] > closed_fut['VWAP']
+    below_vwap = closed_fut['close'] < closed_fut['VWAP']
+    ema_bull = closed_candle['close'] > closed_candle['EMA9'] > closed_candle['EMA20']
+    ema_bear = closed_candle['close'] < closed_candle['EMA9'] < closed_candle['EMA20']
+    step = cfg['strike_step']
+    res_strike, sup_strike = round(r_high / step) * step, round(r_low / step) * step
+    atm_strike = round(closed_candle['close'] / step) * step
+    oc_url = f"{UPSTOX_API}/option/chain"
+    ce_diff = pe_diff = ce_gamma = pe_gamma = total_ce_oi = total_pe_oi = max_ce_oi = max_ce_strike = max_pe_oi = max_pe_strike = 0
+    atm_ce_info, atm_pe_info = {"ltp": 0, "delta": 0, "iv": 0}, {"ltp": 0, "delta": 0, "iv": 0}
+    try:
+        oc_res = requests.get(oc_url, headers=HEADERS, params={'instrument_key': cfg['spot_key'], 'expiry_date': cfg['expiry']}, timeout=8).json()
+        if oc_res.get('status') == 'success':
+            for item in oc_res.get('data', []):
+                strike = item['strike_price']
+                ce_mkt, pe_mkt = item.get('call_options', {}).get('market_data', {}), item.get('put_options', {}).get('market_data', {})
+                ce_grk, pe_grk = item.get('call_options', {}).get('option_greeks', {}), item.get('put_options', {}).get('option_greeks', {})
+                c_oi, p_oi = ce_mkt.get('oi', 0), pe_mkt.get('oi', 0)
+                total_ce_oi += c_oi
+                total_pe_oi += p_oi
+                if c_oi > max_ce_oi:
+                    max_ce_oi, max_ce_strike = c_oi, strike
+                if p_oi > max_pe_oi:
+                    max_pe_oi, max_pe_strike = p_oi, strike
+                if strike == atm_strike:
+                    atm_ce_info = {"ltp": ce_mkt.get('ltp', 0), "delta": round(ce_grk.get('delta', 0), 2), "iv": round(ce_grk.get('iv', 0), 1)}
+                    atm_pe_info = {"ltp": pe_mkt.get('ltp', 0), "delta": round(pe_grk.get('delta', 0), 2), "iv": round(pe_grk.get('iv', 0), 1)}
+                if strike == res_strike:
+                    ce_gamma = round(ce_grk.get('gamma', 0), 5)
+                    key_ce = f"{name}_{strike}_CE"
+                    ce_diff = c_oi - st.session_state.oi_history.get(key_ce, c_oi)
+                    st.session_state.oi_history[key_ce] = c_oi
+                if strike == sup_strike:
+                    pe_gamma = round(pe_grk.get('gamma', 0), 5)
+                    key_pe = f"{name}_{strike}_PE"
+                    pe_diff = p_oi - st.session_state.oi_history.get(key_pe, p_oi)
+                    st.session_state.oi_history[key_pe] = p_oi
+    except Exception:
+        pass
+    pcr = round(total_pe_oi / total_ce_oi, 2) if total_ce_oi > 0 else 0
+    now_ist = datetime.now(IST)
+    is_expiry = (now_ist.strftime("%Y-%m-%d") == cfg['expiry'])
+    is_after_1pm = (now_ist.time() >= datetime.strptime("13:00", "%H:%M").time())
+    signal, gamma_blast = "NEUTRAL", False
+    if r_size <= cfg['max_range']:
+        if closed_candle['close'] > r_high and closed_candle['RSI'] > 60 and vol_spike and above_vwap and adv >= 30 and hw_green >= 3:
+            signal = "BULLISH"
+            if is_expiry and is_after_1pm and ce_gamma >= cfg['gamma_threshold'] and ce_diff < 0:
+                gamma_blast = True
+        elif closed_candle['close'] < r_low and closed_candle['RSI'] < 40 and vol_spike and below_vwap and dec >= 30 and hw_green <= 1:
+            signal = "BEARISH"
+            if is_expiry and is_after_1pm and pe_gamma >= cfg['gamma_threshold'] and pe_diff < 0:
+                gamma_blast = True
+    return {
+        "status": "ok", "spot": round(closed_candle['close'], 2), "day_high": day_high, "day_low": day_low,
+        "pdh": pdh, "pdl": pdl, "orb_high": orb_high, "orb_low": orb_low, "r_high": round(r_high, 2), "r_low": round(r_low, 2), "r_size": r_size,
+        "rsi": round(closed_candle['RSI'], 1) if not pd.isna(closed_candle['RSI']) else 0,
+        "adx": round(closed_candle['ADX'], 1) if not pd.isna(closed_candle['ADX']) else 0,
+        "ema_bull": ema_bull, "ema_bear": ema_bear, "above_vwap": above_vwap, "vol_spike": vol_spike,
+        "pcr": pcr, "max_ce_strike": max_ce_strike, "max_pe_strike": max_pe_strike, "atm_strike": atm_strike,
+        "atm_ce": atm_ce_info, "atm_pe": atm_pe_info, "res_strike": res_strike, "sup_strike": sup_strike,
+        "ce_diff": ce_diff, "pe_diff": pe_diff, "ce_gamma": ce_gamma, "pe_gamma": pe_gamma,
+        "signal": signal, "gamma_blast": gamma_blast, "sl": round((r_high + r_low) / 2, 1)
+    }
+
+st.title("📊 Nifty & Sensex Pro Intraday + Gamma Blast Scanner")
+st.caption(f"अंतिम अपडेट: {datetime.now(IST).strftime('%d-%b-%Y %H:%M:%S')} IST")
+if not access_token:
+    st.warning("👈 शुरू करने के लिए कृपया बाईं तरफ (Sidebar) अपना **Upstox Access Token** पेस्ट करें।")
+    st.stop()
+df_stocks, adv, dec, hw_green, sectors_data, stock_err = get_market_and_sectors_data()
+if stock_err:
+    st.error(f"⚠️ डेटा लोड करने में समस्या: {stock_err}")
+    st.stop()
+with st.sidebar:
+    st.divider()
+    st.subheader("🌡️ India VIX & Sector Pulse")
+    if sectors_data:
+        s_cols = st.columns(2)
+        for idx, (s_name, s_val) in enumerate(sectors_data.items()):
+            with s_cols[idx % 2]:
+                st.metric(s_name, f"{s_val['ltp']}", f"{s_val['pct']:+}%")
+    st.divider()
+    st.subheader("📈 Market Breadth (Nifty 50)")
+    c1, c2, c3 = st.columns(3)
+    c1.metric("🟢 Adv", adv)
+    c2.metric("🔴 Dec", dec)
+    c3.metric("🏋️ H.Wts", f"{hw_green}/4")
+    st.divider()
+    st.subheader("📋 Nifty 50 Live Movers")
+    if not df_stocks.empty:
+        st.dataframe(df_stocks, use_container_width=True, height=380, hide_index=True)
+col_nifty, col_sensex = st.columns(2)
+trigger_sound = False
+for idx_name, col in [("NIFTY", col_nifty), ("SENSEX", col_sensex)]:
+    with col:
+        st.subheader(f"🎯 {idx_name} लाइव एनालिसिस (Exp: {CONFIG[idx_name]['expiry']})")
+        data = analyze_index(idx_name, CONFIG[idx_name], adv, dec, hw_green, access_token)
+        if data["status"] == "waiting":
+            st.info(data["msg"])
+            continue
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Spot (5m)", f"₹{data['spot']}")
+        m2.metric("30m Range", f"{data['r_size']} pts", delta=f"Max: {CONFIG[idx_name]['max_range']}", delta_color="off")
+        m3.metric("RSI (14)", data["rsi"])
+        m4.metric("ADX Strength", data["adx"], delta="Strong" if data["adx"] >= 25 else "Weak", delta_color="normal" if data["adx"] >= 25 else "off")
+        st.markdown(f"**📍 Key Levels:** Day H/L: `{data['day_high']}` / `{data['day_low']}` | ORB (15m): `{data['orb_high']}` / `{data['orb_low']}` | Prev Day H/L: `{data['pdh']}` / `{data['pdl']}`")
+        ema_txt = "🟢 Bullish (9>20)" if data['ema_bull'] else ("🔴 Bearish (9<20)" if data['ema_bear'] else "⚪ Sideways")
+        st.markdown(f"**📊 Trend:** 30m रेंज `{data['r_low']}-{data['r_high']}` | VWAP: {'🟢 ऊपर' if data['above_vwap'] else '🔴 नीचे'} | EMA: {ema_txt} | Vol: {'✅ 1.5x+' if data['vol_spike'] else '❌ कम'}")
+        pcr_status = "🟢 Bullish" if data['pcr'] >= 1.1 else ("🔴 Bearish" if data['pcr'] <= 0.8 else "⚪ Neutral")
+        st.markdown(f"**⛓️ Option Chain:** PCR `{data['pcr']}` ({pcr_status}) | 🧱 Max Call Wall: `{data['max_ce_strike']} CE` | 🛡️ Max Put Support: `{data['max_pe_strike']} PE`")
+        st.markdown(f"**🎯 ATM ({data['atm_strike']}):** CE `₹{data['atm_ce']['ltp']}` (Δ {data['atm_ce']['delta']}, IV {data['atm_ce']['iv']}%) | PE `₹{data['atm_pe']['ltp']}` (Δ {data['atm_pe']['delta']}, IV {data['atm_pe']['iv']}%)  \n**⚡ Breakout OI/Gamma:** Res `{data['res_strike']} CE` (OI `{data['ce_diff']:+}`, Γ `{data['ce_gamma']}`) | Sup `{data['sup_strike']} PE` (OI `{data['pe_diff']:+}`, Γ `{data['pe_gamma']}`)")
+        st.divider()
+        if data["gamma_blast"]:
+            st.error(f"🚀 **GAMMA BLAST DETECTED ({data['signal']})!** | Stop Loss: `{data['sl']}`")
+            trigger_sound = True
+        elif data["signal"] == "BULLISH":
+            st.success(f"🟢 **BULLISH BREAKOUT SIGNAL** | Buy `{data['atm_strike']} CE` @ `₹{data['atm_ce']['ltp']}` | SL: `{data['sl']}`")
+            trigger_sound = True
+        elif data["signal"] == "BEARISH":
+            st.warning(f"🔴 **BEARISH BREAKDOWN SIGNAL** | Buy `{data['atm_strike']} PE` @ `₹{data['atm_pe']['ltp']}` | SL: `{data['sl']}`")
+            trigger_sound = True
+        else:
+            st.info("⏳ **NEUTRAL / CONSOLIDATING** — सभी 6 शर्तों के पूरा होने की प्रतीक्षा करें")
+if trigger_sound and sound_alert:
+    play_beep()
+if auto_refresh:
+    time.sleep(15)
+    st.rerun()
