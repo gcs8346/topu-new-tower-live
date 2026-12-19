@@ -149,14 +149,12 @@ def get_market_and_sectors_data():
             if prev_close == 0:
                 prev_close = info.get('last_price', 0)
 
-            if last_price > prev_close:
+            if ltp > prev_close:
                 adv += 1
-            elif last_price < prev_close:
+            elif ltp < prev_close:
                 dec += 1
                 if key in HEAVYWEIGHTS:
                     hw_green += 1
-            elif net_chg < 0:
-                dec += 1
             stocks_list.append({"Stock": symbol, "LTP": ltp, "Change %": pct_chg})
         df_stocks = pd.DataFrame(stocks_list)
         if not df_stocks.empty:
