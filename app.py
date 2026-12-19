@@ -143,18 +143,18 @@ def get_market_and_sectors_data():
             ltp, net_chg = info.get('last_price', 0), info.get('net_change', 0)
             prev_close = ltp - net_chg
             pct_chg = round((net_chg / prev_close) * 100, 2) if prev_close > 0 else 0
-            # --- FIX: Raat ko bhi Adv/Dec dikhane ke liye ---
-            # net_change pe bharosa mat karo, Price vs Prev Close se nikalo
+            
+            # --- FIX: Raat ko bhi Adv/Dec aur Heavyweights dikhane ke liye ---
             prev_close = info.get('ohlc', {}).get('close', 0) or info.get('prev_close', 0)
             if prev_close == 0:
                 prev_close = info.get('last_price', 0)
 
             if ltp > prev_close:
                 adv += 1
+                if norm_key in HEAVYWEIGHTS:
+                    hw_green += 1
             elif ltp < prev_close:
                 dec += 1
-                if key in HEAVYWEIGHTS:
-                    hw_green += 1
             stocks_list.append({"Stock": symbol, "LTP": ltp, "Change %": pct_chg})
         df_stocks = pd.DataFrame(stocks_list)
         if not df_stocks.empty:
@@ -163,7 +163,7 @@ def get_market_and_sectors_data():
     else:
         err_msg = res.get('errors', [{}])[0].get('message', 'टोकन अमान्य या एक्सपायर हो गया है')
         return pd.DataFrame(), 0, 0, 0, {}, err_msg
-
+        
 def get_5m_candles(instrument_key, is_futures=False):
     encoded_key = requests.utils.quote(instrument_key, safe='')
     url = f"{UPSTOX_API}/historical-candle/intraday/{encoded_key}/1minute"
