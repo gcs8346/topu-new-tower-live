@@ -136,6 +136,9 @@ def get_market_and_sectors_data():
                 pct = round((net_chg / prev_close) * 100, 2) if prev_close > 0 else 0
                 sectors_data[sec_name] = {"ltp": round(ltp, 2), "pct": pct}
         for key, info in data_dict.items():
+            norm_key = key.replace(':', '|')
+            if norm_key not in NIFTY_50_KEYS:
+                continue
             # --- FIX 2: key se check, inst_token se nahi ---
             if key not in NIFTY_50_KEYS:
                 continue
