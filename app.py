@@ -139,9 +139,6 @@ def get_market_and_sectors_data():
             norm_key = key.replace(':', '|')
             if norm_key not in NIFTY_50_KEYS:
                 continue
-            # --- FIX 2: key se check, inst_token se nahi ---
-            if key not in NIFTY_50_KEYS:
-                continue
             symbol = info.get('symbol', key.split('|')[-1])
             ltp, net_chg = info.get('last_price', 0), info.get('net_change', 0)
             prev_close = ltp - net_chg
