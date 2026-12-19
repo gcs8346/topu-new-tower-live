@@ -215,6 +215,10 @@ def analyze_index(name, cfg, adv, dec, hw_green, token):
     r_size = round(r_high - r_low, 1)
     avg_vol = fut_df['volume'].iloc[-8:-2].mean()
     vol_spike = closed_fut['volume'] > (avg_vol * 1.5)
+    prev_fut = fut_df.iloc[-3]
+    sm_status = smart_money(closed_fut['close'], prev_fut['close'], closed_fut['oi'], prev_fut['oi'])
+    vol_tag = volume_signal(closed_fut['volume'], avg_vol)
+    
     above_vwap = closed_fut['close'] > closed_fut['VWAP']
     below_vwap = closed_fut['close'] < closed_fut['VWAP']
     ema_bull = closed_candle['close'] > closed_candle['EMA9'] > closed_candle['EMA20']
@@ -273,7 +277,8 @@ def analyze_index(name, cfg, adv, dec, hw_green, token):
         "pdh": pdh, "pdl": pdl, "orb_high": orb_high, "orb_low": orb_low, "r_high": round(r_high, 2), "r_low": round(r_low, 2), "r_size": r_size,
         "rsi": round(closed_candle['RSI'], 1) if not pd.isna(closed_candle['RSI']) else 0,
         "adx": round(closed_candle['ADX'], 1) if not pd.isna(closed_candle['ADX']) else 0,
-        "ema_bull": ema_bull, "ema_bear": ema_bear, "above_vwap": above_vwap, "vol_spike": vol_spike,
+        "ema_bull": ema_bull, "ema_bear": ema_bear, "above_vwap": above_vwap, "vol_spike": vol_spike, "sm_status": sm_status, "vol_tag": vol_tag,
+        
         "pcr": pcr, "max_ce_strike": max_ce_strike, "max_pe_strike": max_pe_strike, "atm_strike": atm_strike,
         "atm_ce": atm_ce_info, "atm_pe": atm_pe_info, "res_strike": res_strike, "sup_strike": sup_strike,
         "ce_diff": ce_diff, "pe_diff": pe_diff, "ce_gamma": ce_gamma, "pe_gamma": pe_gamma,
@@ -323,7 +328,9 @@ for idx_name, col in [("NIFTY", col_nifty), ("SENSEX", col_sensex)]:
         m4.metric("ADX Strength", data["adx"], delta="Strong" if data["adx"] >= 25 else "Weak", delta_color="normal" if data["adx"] >= 25 else "off")
         st.markdown(f"**📍 Key Levels:** Day H/L: `{data['day_high']}` / `{data['day_low']}` | ORB (15m): `{data['orb_high']}` / `{data['orb_low']}` | Prev Day H/L: `{data['pdh']}` / `{data['pdl']}`")
         ema_txt = "🟢 Bullish (9>20)" if data['ema_bull'] else ("🔴 Bearish (9<20)" if data['ema_bear'] else "⚪ Sideways")
-        st.markdown(f"**📊 Trend:** 30m रेंज `{data['r_low']}-{data['r_high']}` | VWAP: {'🟢 ऊपर' if data['above_vwap'] else '🔴 नीचे'} | EMA: {ema_txt} | Vol: {'✅ 1.5x+' if data['vol_spike'] else '❌ कम'}")
+        vol_txt = f"✅ 1.5x+ {data['vol_tag']}" if data['vol_spike'] else "❌ कम"
+        st.markdown(f"**📊 Trend:** 30m रेंज `{data['r_low']}-{data['r_high']}` | VWAP: {'🟢 ऊपर' if data['above_vwap'] else '🔴 नीचे'} | EMA: {ema_txt} | Vol: {vol_txt} | **💰 Futures:** {data['sm_status']}")
+        
         pcr_status = "🟢 Bullish" if data['pcr'] >= 1.1 else ("🔴 Bearish" if data['pcr'] <= 0.8 else "⚪ Neutral")
         st.markdown(f"**⛓️ Option Chain:** PCR `{data['pcr']}` ({pcr_status}) | 🧱 Max Call Wall: `{data['max_ce_strike']} CE` | 🛡️ Max Put Support: `{data['max_pe_strike']} PE`")
         st.markdown(f"**🎯 ATM ({data['atm_strike']}):** CE `₹{data['atm_ce']['ltp']}` (Δ {data['atm_ce']['delta']}, IV {data['atm_ce']['iv']}%) | PE `₹{data['atm_pe']['ltp']}` (Δ {data['atm_pe']['delta']}, IV {data['atm_pe']['iv']}%)  \n**⚡ Breakout OI/Gamma:** Res `{data['res_strike']} CE` (OI `{data['ce_diff']:+}`, Γ `{data['ce_gamma']}`) | Sup `{data['sup_strike']} PE` (OI `{data['pe_diff']:+}`, Γ `{data['pe_gamma']}`)")
