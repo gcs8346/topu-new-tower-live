@@ -198,77 +198,7 @@ def get_5m_candles(instrument_key, is_futures=False):
         df_5m['ADX'] = ((np.abs(plus_di - minus_di) / (plus_di + minus_di)) * 100).rolling(window=14).mean()
         return df_5m
     return pd.DataFrame()
-
 def analyze_index(name, cfg, adv, dec, hw_green, token):
-    spot_df = get_5m_candles(cfg['spot_key'], is_futures=False)
-    fut_df = get_5m_candles(cfg['fut_key'], is_futures=True)
-    pdh, pdl = get_previous_day_hl(cfg['spot_key'], token)
-    if len(spot_df) < 15 or len(fut_df) < 10:
-        return {"status": "waiting", "msg": "पर्याप्त कैंडल डेटा नहीं है (बाज़ार बंद हो सकता है या शुरुआती 75 मिनट पूरे नहीं हुए हैं)..."}
-    closed_candle, closed_fut = spot_df.iloc[-2], fut_df.iloc[-2]
-    day_high, day_low = round(spot_df['high'].max(), 2), round(spot_df['low'].min(), 2)
-    orb_df = spot_df.between_time('09:15', '09:29')
-    orb_high = round(orb_df['high'].max(), 2) if not orb_df.empty else day_high
-    orb_low = round(orb_df['low'].min(), 2) if not orb_df.empty else day_low
-    window = spot_df.iloc[-8:-2]
-    r_high, r_low = window['high'].max(), window['low'].min()
-    r_size = round(r_high - r_low, 1)
-    avg_vol = fut_df['volume'].iloc[-8:-2].mean()
-    vol_spike = closed_fut['volume'] > (avg_vol * 1.5)
-    prev_fut = fut_df.iloc[-3]
-    sm_status = smart_money(closed_fut['close'], prev_fut['close'], closed_fut['oi'], prev_fut['oi'])
-    vol_tag = volume_signal(closed_fut['volume'], avg_vol)
-    
-    above_vwap = closed_fut['close'] > closed_fut['VWAP']
-    below_vwap = closed_fut['close'] < closed_fut['VWAP']
-    ema_bull = closed_candle['close'] > closed_candle['EMA9'] > closed_candle['EMA20']
-    ema_bear = closed_candle['close'] < closed_candle['EMA9'] < closed_candle['EMA20']
-    step = cfg['strike_step']
-    res_strike, sup_strike = round(r_high / step) * step, round(r_low / step) * step
-    atm_strike = round(closed_candle['close'] / step) * step
-    oc_url = f"{UPSTOX_API}/option/chain"
-    ce_diff = pe_diff = ce_gamma = pe_gamma = total_ce_oi = total_pe_oi = max_ce_oi = max_ce_strike = max_pe_oi = max_pe_strike = 0
-    atm_ce_info, atm_pe_info = {"ltp": 0, "delta": 0, "iv": 0}, {"ltp": 0, "delta": 0, "iv": 0}
-    try:
-        oc_res = requests.get(oc_url, headers=HEADERS, params={'instrument_key': cfg['spot_key'], 'expiry_date': cfg['expiry']}, timeout=8).json()
-        if oc_res.get('status') == 'success':
-            for item in oc_res.get('data', []):
-                strike = item['strike_price']
-                ce_mkt, pe_mkt = item.get('call_options', {}).get('market_data', {}), item.get('put_options', {}).get('market_data', {})
-                ce_grk, pe_grk = item.get('call_options', {}).get('option_greeks', {}), item.get('put_options', {}).get('option_greeks', {})
-                c_oi, p_oi = ce_mkt.get('oi', 0), pe_mkt.get('oi', 0)
-                total_ce_oi += c_oi
-                total_pe_oi += p_oi
-                if c_oi > max_ce_oi:
-                    max_ce_oi, max_ce_strike = c_oi, strike
-                if p_oi > max_pe_oi:
-                    max_pe_oi, max_pe_strike = p_oi, strike
-                if strike == atm_strike:
-                    atm_ce_info = {"ltp": ce_mkt.get('ltp', 0), "delta": round(ce_grk.get('delta', 0), 2), "iv": round(ce_grk.get('iv', 0), 1)}
-                    atm_pe_info = {"ltp": pe_mkt.get('ltp', 0), "delta": round(pe_grk.get('delta', 0), 2), "iv": round(pe_grk.get('iv', 0), 1)}
-                if strike == res_strike:
-                    ce_gamma = round(ce_grk.get('gamma', 0), 5)
-                    key_ce = f"{name}_{strike}_CE"
-                    ce_diff = c_oi - st.session_state.oi_history.get(key_ce, c_oi)
-                    st.session_state.oi_history[key_ce] = c_oi
-                if strike == sup_strike:
-                    pe_gamma = round(pe_grk.get('gamma', 0), 5)
-                    key_pe = f"{name}_{strike}_PE"
-                    pe_diff = p_oi - st.session_state.oi_history.get(key_pe, p_oi)
-                    st.session_state.oi_history[key_pe] = p_oi
-    except Exception:
-        pass
-    pcr = round(total_pe_oi / total_ce_oi, 2) if total_ce_oi > 0 else 0
-    now_ist = datetime.now(IST)
-    is_expiry = (now_ist.strftime("%Y-%m-%d") == cfg['expiry'])
-    is_after_1pm = (now_ist.time() >= datetime.strptime("13:00", "%H:%M").time())
-    signal, gamma_blast = "NEUTRAL", False
-    if r_size <= cfg['max_range']:
-        if closed_candle['close'] > r_high and closed_candle['RSI'] > 60 and vol_spike and above_vwap and adv >= 30 and hw_green >= 3:
-            signal = "BULLISH"
-            if is_expiry and is_after_1pm and ce_gamma >= cfg['gamma_threshold'] and ce_diff < 0:
-                gamma_blast = True
-    def analyze_index(name, cfg, adv, dec, hw_green, token):
     spot_df = get_5m_candles(cfg['spot_key'], token, is_futures=False)
     fut_df = get_5m_candles(cfg['fut_key'], token, is_futures=True)
     pdh, pdl = get_previous_day_hl(cfg['spot_key'], token)
@@ -286,8 +216,11 @@ def analyze_index(name, cfg, adv, dec, hw_green, token):
     window = spot_df.iloc[-8:-2]
     r_high, r_low = window['high'].max(), window['low'].min()
     r_size = round(r_high - r_low, 1)
+    
     avg_vol = fut_df['volume'].iloc[-8:-2].mean()
-    vol_spike = closed_fut['volume'] > (avg_vol * 1.5)
+    vol_ratio = round(closed_fut['volume'] / avg_vol, 1) if avg_vol > 0 else 0
+    vol_spike = vol_ratio >= 1.5
+    
     above_vwap = closed_fut['close'] > closed_fut['VWAP']
     below_vwap = closed_fut['close'] < closed_fut['VWAP']
     ema_bull = closed_candle['close'] > closed_candle['EMA9'] > closed_candle['EMA20']
@@ -298,8 +231,13 @@ def analyze_index(name, cfg, adv, dec, hw_green, token):
     atm_strike = round(closed_candle['close'] / step) * step
     
     oc_url = f"{UPSTOX_API}/option/chain"
-    ce_diff = pe_diff = ce_gamma = pe_gamma = total_ce_oi = total_pe_oi = max_ce_oi = max_ce_strike = max_pe_oi = max_pe_strike = 0
-    atm_ce_info, atm_pe_info = {"ltp": 0, "delta": 0, "iv": 0}, {"ltp": 0, "delta": 0, "iv": 0}
+    ce_diff = pe_diff = ce_gamma = pe_gamma = 0
+    total_ce_oi = total_pe_oi = total_ce_chg_oi = total_pe_chg_oi = 0
+    total_ce_vol = total_pe_vol = 0
+    max_ce_oi = max_ce_strike = max_pe_oi = max_pe_strike = 0
+    atm_ce_info = {"ltp": 0, "delta": 0, "iv": 0, "vol": 0}
+    atm_pe_info = {"ltp": 0, "delta": 0, "iv": 0, "vol": 0}
+    
     try:
         oc_res = SESSION.get(oc_url, headers=HEADERS, params={'instrument_key': cfg['spot_key'], 'expiry_date': cfg['expiry']}, timeout=4).json()
         if oc_res.get('status') == 'success':
@@ -307,57 +245,94 @@ def analyze_index(name, cfg, adv, dec, hw_green, token):
                 strike = item['strike_price']
                 ce_mkt, pe_mkt = item.get('call_options', {}).get('market_data', {}), item.get('put_options', {}).get('market_data', {})
                 ce_grk, pe_grk = item.get('call_options', {}).get('option_greeks', {}), item.get('put_options', {}).get('option_greeks', {})
+                
                 c_oi, p_oi = ce_mkt.get('oi', 0), pe_mkt.get('oi', 0)
+                c_prev_oi, p_prev_oi = ce_mkt.get('prev_oi', c_oi), pe_mkt.get('prev_oi', p_oi)
+                c_vol, p_vol = ce_mkt.get('volume', 0), pe_mkt.get('volume', 0)
+                
                 total_ce_oi += c_oi
                 total_pe_oi += p_oi
+                total_ce_chg_oi += (c_oi - c_prev_oi)
+                total_pe_chg_oi += (p_oi - p_prev_oi)
+                total_ce_vol += c_vol
+                total_pe_vol += p_vol
+                
                 if c_oi > max_ce_oi:
                     max_ce_oi, max_ce_strike = c_oi, strike
                 if p_oi > max_pe_oi:
                     max_pe_oi, max_pe_strike = p_oi, strike
+                    
                 if strike == atm_strike:
-                    atm_ce_info = {"ltp": ce_mkt.get('ltp', 0), "delta": round(ce_grk.get('delta', 0), 2), "iv": round(ce_grk.get('iv', 0), 1)}
-                    atm_pe_info = {"ltp": pe_mkt.get('ltp', 0), "delta": round(pe_grk.get('delta', 0), 2), "iv": round(pe_grk.get('iv', 0), 1)}
+                    atm_ce_info = {"ltp": ce_mkt.get('ltp', 0), "delta": round(ce_grk.get('delta', 0), 2), "iv": round(ce_grk.get('iv', 0), 1), "vol": round(c_vol / 100000, 2)}
+                    atm_pe_info = {"ltp": pe_mkt.get('ltp', 0), "delta": round(pe_grk.get('delta', 0), 2), "iv": round(pe_grk.get('iv', 0), 1), "vol": round(p_vol / 100000, 2)}
+                    
                 if strike == res_strike:
                     ce_gamma = round(ce_grk.get('gamma', 0), 5)
                     key_ce = f"{name}_{strike}_CE"
                     ce_diff = c_oi - st.session_state.oi_history.get(key_ce, c_oi)
                     st.session_state.oi_history[key_ce] = c_oi
+                    
                 if strike == sup_strike:
                     pe_gamma = round(pe_grk.get('gamma', 0), 5)
                     key_pe = f"{name}_{strike}_PE"
                     pe_diff = p_oi - st.session_state.oi_history.get(key_pe, p_oi)
                     st.session_state.oi_history[key_pe] = p_oi
     except Exception:
-        pass
-
-    pcr = round(total_pe_oi / total_ce_oi, 2) if total_ce_oi > 0 else 0
+        pass               
+pcr = round(total_pe_oi / total_ce_oi, 2) if total_ce_oi > 0 else 0
+    chg_pcr = round(total_pe_chg_oi / total_ce_chg_oi, 2) if total_ce_chg_oi > 0 else 0
+    vol_pcr = round(total_pe_vol / total_ce_vol, 2) if total_ce_vol > 0 else 0
+    
     now_ist = datetime.now(IST)
+    curr_time = now_ist.time()
     is_expiry = (now_ist.strftime("%Y-%m-%d") == cfg['expiry'])
-    is_after_1pm = (now_ist.time() >= datetime.strptime("13:00", "%H:%M").time())
+    is_after_1pm = (curr_time >= datetime.strptime("13:00", "%H:%M").time())
+    
+    # टाइम-फ़िल्टर चेक (9:15-9:25 शुरुआती उथल-पुथल और 12:00-1:15 लंच/कम लिक्विडिटी)
+    is_choppy_time = (
+        (datetime.strptime("09:15", "%H:%M").time() <= curr_time <= datetime.strptime("09:25", "%H:%M").time()) or
+        (datetime.strptime("12:00", "%H:%M").time() <= curr_time <= datetime.strptime("13:15", "%H:%M").time())
+    )
+    
+    adx_val = round(closed_candle['ADX'], 1) if not pd.isna(closed_candle['ADX']) else 0
+    ema9_val = round(closed_candle['EMA9'], 1) if not pd.isna(closed_candle['EMA9']) else round((r_high + r_low) / 2, 1)
+    spot_close = round(closed_candle['close'], 2)
+    
     signal, gamma_blast = "NEUTRAL", False
-    if r_size <= cfg['max_range']:
-        if closed_candle['close'] > r_high and closed_candle['RSI'] > 60 and vol_spike and above_vwap and adv >= 30 and hw_green >= 3:
+    t1 = t2 = 0
+    
+    # सिग्नल लॉजिक (पुरानी 6 शर्तें + नया ADX >= 20 और 9/20 EMA फ़िल्टर)
+    if r_size <= cfg['max_range'] and adx_val >= 20:
+        if closed_candle['close'] > r_high and closed_candle['RSI'] > 60 and vol_spike and above_vwap and ema_bull and adv >= 30 and hw_green >= 3:
             signal = "BULLISH"
+            t1 = round(spot_close + (r_size * 1.5), 1)
+            t2 = round(spot_close + (r_size * 2.5), 1)
             if is_expiry and is_after_1pm and ce_gamma >= cfg['gamma_threshold'] and ce_diff < 0:
                 gamma_blast = True
-        elif closed_candle['close'] < r_low and closed_candle['RSI'] < 40 and vol_spike and below_vwap and dec >= 30 and hw_green <= 1:
+        elif closed_candle['close'] < r_low and closed_candle['RSI'] < 40 and vol_spike and below_vwap and ema_bear and dec >= 30 and hw_green <= 1:
             signal = "BEARISH"
+            t1 = round(spot_close - (r_size * 1.5), 1)
+            t2 = round(spot_close - (r_size * 2.5), 1)
             if is_expiry and is_after_1pm and pe_gamma >= cfg['gamma_threshold'] and pe_diff < 0:
                 gamma_blast = True
 
     return {
-        "status": "ok", "spot": round(closed_candle['close'], 2), "day_high": day_high, "day_low": day_low,
+        "status": "ok", "spot": spot_close, "day_high": day_high, "day_low": day_low,
         "pdh": pdh, "pdl": pdl, "orb_high": orb_high, "orb_low": orb_low, "r_high": round(r_high, 2), "r_low": round(r_low, 2), "r_size": r_size,
         "rsi": round(closed_candle['RSI'], 1) if not pd.isna(closed_candle['RSI']) else 0,
-        "adx": round(closed_candle['ADX'], 1) if not pd.isna(closed_candle['ADX']) else 0,
-        "ema_bull": ema_bull, "ema_bear": ema_bear, "above_vwap": above_vwap, "vol_spike": vol_spike,
-        "pcr": pcr, "max_ce_strike": max_ce_strike, "max_pe_strike": max_pe_strike, "atm_strike": atm_strike,
+        "adx": adx_val, "ema9": ema9_val,
+        "ema_bull": ema_bull, "ema_bear": ema_bear, "above_vwap": above_vwap,
+        "vol_spike": vol_spike, "vol_ratio": vol_ratio,
+        "pcr": pcr, "chg_pcr": chg_pcr, "vol_pcr": vol_pcr,
+        "ce_vol_cr": round(total_ce_vol / 10000000, 2), "pe_vol_cr": round(total_pe_vol / 10000000, 2),
+        "max_ce_strike": max_ce_strike, "max_pe_strike": max_pe_strike, "atm_strike": atm_strike,
         "atm_ce": atm_ce_info, "atm_pe": atm_pe_info, "res_strike": res_strike, "sup_strike": sup_strike,
         "ce_diff": ce_diff, "pe_diff": pe_diff, "ce_gamma": ce_gamma, "pe_gamma": pe_gamma,
-        "signal": signal, "gamma_blast": gamma_blast, "sl": round((r_high + r_low) / 2, 1)
+        "signal": signal, "gamma_blast": gamma_blast, "is_choppy_time": is_choppy_time,
+        "sl": round((r_high + r_low) / 2, 1), "t1": t1, "t2": t2
     }
 
-st.title("⚡ Nifty & Sensex Ultra-Fast Intraday + Gamma Blast Scanner")
+st.title("⚡ Nifty & Sensex Pro Intraday + Gamma Blast Scanner")
 st.caption(f"अंतिम अपडेट: {datetime.now(IST).strftime('%d-%b-%Y %H:%M:%S')} IST | रिफ्रेश रेट: {refresh_sec}s")
 
 if not access_token:
@@ -388,13 +363,21 @@ with st.sidebar:
     if not df_stocks.empty:
         st.dataframe(df_stocks, use_container_width=True, height=380, hide_index=True)
 
+# दोनों इंडेक्स का डेटा पहले निकाल लें ताकि आपसी तालमेल (High Conviction) चेक हो सके
+nifty_data = analyze_index("NIFTY", CONFIG["NIFTY"], adv, dec, hw_green, access_token)
+sensex_data = analyze_index("SENSEX", CONFIG["SENSEX"], adv, dec, hw_green, access_token)
+
+both_aligned = (
+    nifty_data.get("status") == "ok" and sensex_data.get("status") == "ok" and
+    nifty_data["signal"] != "NEUTRAL" and nifty_data["signal"] == sensex_data["signal"]
+)
+
 col_nifty, col_sensex = st.columns(2)
 trigger_sound = False
 
-for idx_name, col in [("NIFTY", col_nifty), ("SENSEX", col_sensex)]:
+for idx_name, data, col in [("NIFTY", nifty_data, col_nifty), ("SENSEX", sensex_data, col_sensex)]:
     with col:
         st.subheader(f"🎯 {idx_name} लाइव एनालिसिस (Exp: {CONFIG[idx_name]['expiry']})")
-        data = analyze_index(idx_name, CONFIG[idx_name], adv, dec, hw_green, access_token)
         if data["status"] == "waiting":
             st.info(data["msg"])
             continue
@@ -402,25 +385,35 @@ for idx_name, col in [("NIFTY", col_nifty), ("SENSEX", col_sensex)]:
         m1.metric("Spot (5m)", f"₹{data['spot']}")
         m2.metric("30m Range", f"{data['r_size']} pts", delta=f"Max: {CONFIG[idx_name]['max_range']}", delta_color="off")
         m3.metric("RSI (14)", data["rsi"])
-        m4.metric("ADX Strength", data["adx"], delta="Strong" if data["adx"] >= 25 else "Weak", delta_color="normal" if data["adx"] >= 25 else "off")
+        m4.metric("ADX Strength", data["adx"], delta="Strong" if data["adx"] >= 20 else "Weak", delta_color="normal" if data["adx"] >= 20 else "off")
+        
         st.markdown(f"**📍 Key Levels:** Day H/L: `{data['day_high']}` / `{data['day_low']}` | ORB (15m): `{data['orb_high']}` / `{data['orb_low']}` | Prev Day H/L: `{data['pdh']}` / `{data['pdl']}`")
         ema_txt = "🟢 Bullish (9>20)" if data['ema_bull'] else ("🔴 Bearish (9<20)" if data['ema_bear'] else "⚪ Sideways")
-        st.markdown(f"**📊 Trend:** 30m रेंज `{data['r_low']}-{data['r_high']}` | VWAP: {'🟢 ऊपर' if data['above_vwap'] else '🔴 नीचे'} | EMA: {ema_txt} | Vol: {'✅ 1.5x+' if data['vol_spike'] else '❌ कम'}")
+        st.markdown(f"**📊 Trend & Vol:** 30m रेंज `{data['r_low']}-{data['r_high']}` | VWAP: {'🟢 ऊपर' if data['above_vwap'] else '🔴 नीचे'} | EMA: {ema_txt} | Fut Vol: **{'✅' if data['vol_spike'] else '⚪'} {data['vol_ratio']}x**")
+        
         pcr_status = "🟢 Bullish" if data['pcr'] >= 1.1 else ("🔴 Bearish" if data['pcr'] <= 0.8 else "⚪ Neutral")
-        st.markdown(f"**⛓️ Option Chain:** PCR `{data['pcr']}` ({pcr_status}) | 🧱 Max Call Wall: `{data['max_ce_strike']} CE` | 🛡️ Max Put Support: `{data['max_pe_strike']} PE`")
-        st.markdown(f"**🎯 ATM ({data['atm_strike']}):** CE `₹{data['atm_ce']['ltp']}` (Δ {data['atm_ce']['delta']}, IV {data['atm_ce']['iv']}%) | PE `₹{data['atm_pe']['ltp']}` (Δ {data['atm_pe']['delta']}, IV {data['atm_pe']['iv']}%)  \n**⚡ Breakout OI/Gamma:** Res `{data['res_strike']} CE` (OI `{data['ce_diff']:+}`, Γ `{data['ce_gamma']}`) | Sup `{data['sup_strike']} PE` (OI `{data['pe_diff']:+}`, Γ `{data['pe_gamma']}`)")
+        st.markdown(f"**⛓️ Option Chain:** Total PCR `{data['pcr']}` ({pcr_status}) | Intraday Chg PCR: `{data['chg_pcr']}` | Vol PCR: `{data['vol_pcr']}` (PE `{data['pe_vol_cr']}Cr` vs CE `{data['ce_vol_cr']}Cr`)")
+        st.markdown(f"**🧱 OI Walls:** Max Call Res: `{data['max_ce_strike']} CE` | Max Put Sup: `{data['max_pe_strike']} PE`")
+        st.markdown(f"**🎯 ATM ({data['atm_strike']}):** CE `₹{data['atm_ce']['ltp']}` (Δ {data['atm_ce']['delta']}, IV {data['atm_ce']['iv']}%, Vol {data['atm_ce']['vol']}L) | PE `₹{data['atm_pe']['ltp']}` (Δ {data['atm_pe']['delta']}, IV {data['atm_pe']['iv']}%, Vol {data['atm_pe']['vol']}L)  \n**⚡ Breakout OI/Gamma:** Res `{data['res_strike']} CE` (OI `{data['ce_diff']:+}`, Γ `{data['ce_gamma']}`) | Sup `{data['sup_strike']} PE` (OI `{data['pe_diff']:+}`, Γ `{data['pe_gamma']}`)")
         st.divider()
+        
+        if data["signal"] != "NEUTRAL":
+            if both_aligned:
+                st.markdown("🔥 **HIGH CONVICTION: Nifty और Sensex दोनों एक ही दिशा में!**")
+            if data["is_choppy_time"]:
+                st.caption("⚠️ **Time-Filter Warning:** कम लिक्विडिटी / शुरुआती उथल-पुथल का समय — छोटी क्वांटिटी से ट्रेड करें।")
+                
         if data["gamma_blast"]:
-            st.error(f"🚀 **GAMMA BLAST DETECTED ({data['signal']})!** | Stop Loss: `{data['sl']}`")
+            st.error(f"🚀 **GAMMA BLAST ({data['signal']})!** | T1: `{data['t1']}` | T2: `{data['t2']}` | SL: `{data['sl']}` (Trail 9EMA: `{data['ema9']}`)")
             trigger_sound = True
         elif data["signal"] == "BULLISH":
-            st.success(f"🟢 **BULLISH BREAKOUT SIGNAL** | Buy `{data['atm_strike']} CE` @ `₹{data['atm_ce']['ltp']}` | SL: `{data['sl']}`")
+            st.success(f"🟢 **BULLISH BREAKOUT** | Buy `{data['atm_strike']} CE` @ `₹{data['atm_ce']['ltp']}` | T1: `{data['t1']}` | T2: `{data['t2']}` | SL: `{data['sl']}` (Trail 9EMA: `{data['ema9']}`)")
             trigger_sound = True
         elif data["signal"] == "BEARISH":
-            st.warning(f"🔴 **BEARISH BREAKDOWN SIGNAL** | Buy `{data['atm_strike']} PE` @ `₹{data['atm_pe']['ltp']}` | SL: `{data['sl']}`")
+            st.warning(f"🔴 **BEARISH BREAKDOWN** | Buy `{data['atm_strike']} PE` @ `₹{data['atm_pe']['ltp']}` | T1: `{data['t1']}` | T2: `{data['t2']}` | SL: `{data['sl']}` (Trail 9EMA: `{data['ema9']}`)")
             trigger_sound = True
         else:
-            st.info("⏳ **NEUTRAL / CONSOLIDATING** — सभी 6 शर्तों के पूरा होने की प्रतीक्षा करें")
+            st.info("⏳ **NEUTRAL / CONSOLIDATING** — सभी शर्तों (ADX ≥ 20 + EMA + Range) के पूरा होने की प्रतीक्षा करें")
 
 if trigger_sound and sound_alert:
     play_beep()
