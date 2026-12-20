@@ -13,13 +13,13 @@ IST = pytz.timezone('Asia/Kolkata')
 UPSTOX_API = "https://api.upstox.com/v2"
 UPSTOX_ASSETS = "https://assets.upstox.com"
 AUDIO_SRC = "https://actions.google.com"
+
 @st.cache_resource
 def get_http_session():
     return requests.Session()
 
 SESSION = get_http_session()
 
-@st.cache_data(ttl=43200)
 def get_next_expiry(weekday):
     today = datetime.now(IST).date()
     days_ahead = (weekday - today.weekday() + 7) % 7
@@ -35,11 +35,6 @@ def fetch_upstox_instruments():
         "SENSEX": {"fut_key": "BSE_FO|83210", "expiry": sensex_exp.strftime("%Y-%m-%d")}
     }
     return defaults
-def fetch_upstox_instruments():
-    defaults = {
-        "NIFTY": {"fut_key": "NSE_FO|43210", "expiry": nifty_exp.strftime("%Y-%m-%d")},
-        "SENSEX": {"fut_key": "BSE_FO|83210", "expiry": sensex_exp.strftime("%Y-%m-%d")}
-    }
     try:
         nse_data = json.loads(gzip.decompress(SESSION.get(f"{UPSTOX_ASSETS}/NSE.json.gz", timeout=10).content))
         bse_data = json.loads(gzip.decompress(SESSION.get(f"{UPSTOX_ASSETS}/BSE.json.gz", timeout=10).content))
