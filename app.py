@@ -20,10 +20,25 @@ def get_http_session():
 SESSION = get_http_session()
 
 @st.cache_data(ttl=43200)
+def get_next_expiry(weekday):
+    today = datetime.now(IST).date()
+    days_ahead = (weekday - today.weekday() + 7) % 7
+    if days_ahead == 0:
+        return today
+    return today + timedelta(days=days_ahead)
+
+def fetch_upstox_instruments():
+    nifty_exp = get_next_expiry(1)   # Nifty = Tuesday
+    sensex_exp = get_next_expiry(3)  # Sensex = Thursday
+    defaults = {
+        "NIFTY": {"fut_key": "NSE_FO|43210", "expiry": nifty_exp.strftime("%Y-%m-%d")},
+        "SENSEX": {"fut_key": "BSE_FO|83210", "expiry": sensex_exp.strftime("%Y-%m-%d")}
+    }
+    return defaults
 def fetch_upstox_instruments():
     defaults = {
-        "NIFTY": {"fut_key": "NSE_FO|43210", "expiry": datetime.now(IST).strftime("%Y-%m-%d")},
-        "SENSEX": {"fut_key": "BSE_FO|83210", "expiry": datetime.now(IST).strftime("%Y-%m-%d")}
+        "NIFTY": {"fut_key": "NSE_FO|43210", "expiry": nifty_exp.strftime("%Y-%m-%d")},
+        "SENSEX": {"fut_key": "BSE_FO|83210", "expiry": sensex_exp.strftime("%Y-%m-%d")}
     }
     try:
         nse_data = json.loads(gzip.decompress(SESSION.get(f"{UPSTOX_ASSETS}/NSE.json.gz", timeout=10).content))
