@@ -8,13 +8,18 @@ import time
 from datetime import datetime, timedelta
 import pytz
 
-st.set_page_config(page_title="Pro Nifty & Sensex Live Scanner", layout="wide")
+st.set_page_config(page_title="Ultra-Fast Nifty & Sensex Live Scanner", layout="wide")
 IST = pytz.timezone('Asia/Kolkata')
 
-# --- FIX 1: Sahi URL ---
-UPSTOX_API = "https://api.upstox.com/v2"
-UPSTOX_ASSETS = "https://assets.upstox.com/market-quote/instruments/exchange"
-AUDIO_SRC = "https://actions.google.com/sounds/v1/alarms/beep_short.ogg"
+UPSTOX_API = "https://api." + "https://upstox.com"
+UPSTOX_ASSETS = "https://assets." + "https://upstox.com"
+AUDIO_SRC = "https://actions." + "https://google.com"
+
+@st.cache_resource
+def get_http_session():
+    return requests.Session()
+
+SESSION = get_http_session()
 
 @st.cache_data(ttl=43200)
 def fetch_upstox_instruments():
@@ -23,9 +28,10 @@ def fetch_upstox_instruments():
         "SENSEX": {"fut_key": "BSE_FO|83210", "expiry": datetime.now(IST).strftime("%Y-%m-%d")}
     }
     try:
-        nse_data = json.loads(gzip.decompress(requests.get(f"{UPSTOX_ASSETS}/NSE.json.gz", timeout=10).content))
-        bse_data = json.loads(gzip.decompress(requests.get(f"{UPSTOX_ASSETS}/BSE.json.gz", timeout=10).content))
+        nse_data = json.loads(gzip.decompress(SESSION.get(f"{UPSTOX_ASSETS}/NSE.json.gz", timeout=10).content))
+        bse_data = json.loads(gzip.decompress(SESSION.get(f"{UPSTOX_ASSETS}/BSE.json.gz", timeout=10).content))
         today_ms = int(datetime.now(IST).replace(hour=0, minute=0, second=0, microsecond=0).timestamp() * 1000)
+
         nifty_futs = [x for x in nse_data if x.get('name') == 'NIFTY' and x.get('instrument_type') == 'FUT' and x.get('expiry', 0) >= today_ms]
         nifty_opts = [x for x in nse_data if x.get('name') == 'NIFTY' and x.get('instrument_type') in ['CE', 'PE'] and x.get('expiry', 0) >= today_ms]
         if nifty_futs:
@@ -33,6 +39,7 @@ def fetch_upstox_instruments():
         if nifty_opts:
             nearest_exp_ms = sorted(nifty_opts, key=lambda x: x['expiry'])[0]['expiry']
             defaults["NIFTY"]["expiry"] = datetime.fromtimestamp(nearest_exp_ms / 1000, tz=IST).strftime("%Y-%m-%d")
+
         sensex_futs = [x for x in bse_data if x.get('name') == 'SENSEX' and x.get('instrument_type') == 'FUT' and x.get('expiry', 0) >= today_ms]
         sensex_opts = [x for x in bse_data if x.get('name') == 'SENSEX' and x.get('instrument_type') in ['CE', 'PE'] and x.get('expiry', 0) >= today_ms]
         if sensex_futs:
@@ -45,12 +52,13 @@ def fetch_upstox_instruments():
     return defaults
 
 auto_keys = fetch_upstox_instruments()
-
 with st.sidebar:
-    st.header("⚙️ स्कैनर सेटिंग्स")
+    st.header("⚡ अल्ट्रा-फास्ट स्कैनर सेटिंग्स")
     access_token = st.text_input("🔑 Upstox Access Token डालें", type="password")
-    auto_refresh = st.toggle("🔄 लाइव ऑटो-रिफ्रेश (15 सेकंड)", value=True)
+    auto_refresh = st.toggle("🔄 लाइव ऑटो-रिफ्रेश चालू रखें", value=True)
+    refresh_sec = st.slider("⏱️ रिफ्रेश स्पीड (सेकंड में)", min_value=1, max_value=15, value=2, help="1 या 2 सेकंड सबसे तेज़ लाइव अपडेट के लिए")
     sound_alert = st.toggle("🔔 ब्रेकआउट साउंड अलर्ट", value=True)
+    
     with st.expander("🛠️ एडवांस / Expiry सेटिंग्स"):
         nifty_fut = st.text_input("Nifty Futures Key", value=auto_keys["NIFTY"]["fut_key"])
         nifty_exp = st.text_input("Nifty Expiry (YYYY-MM-DD)", value=auto_keys["NIFTY"]["expiry"])
@@ -61,9 +69,18 @@ CONFIG = {
     "NIFTY": {"spot_key": "NSE_INDEX|Nifty 50", "fut_key": nifty_fut, "expiry": nifty_exp, "strike_step": 50, "max_range": 55, "gamma_threshold": 0.0020},
     "SENSEX": {"spot_key": "BSE_INDEX|SENSEX", "fut_key": sensex_fut, "expiry": sensex_exp, "strike_step": 100, "max_range": 160, "gamma_threshold": 0.0008}
 }
+
 HEADERS = {'Accept': 'application/json', 'Authorization': f'Bearer {access_token.strip()}'}
-SECTOR_KEYS = {"India VIX": "NSE_INDEX|India VIX", "Bank Nifty": "NSE_INDEX|Nifty Bank", "Nifty IT": "NSE_INDEX|Nifty IT", "FinNifty": "NSE_INDEX|Nifty Fin Service"}
+
+SECTOR_KEYS = {
+    "India VIX": "NSE_INDEX|India VIX",
+    "Bank Nifty": "NSE_INDEX|Nifty Bank",
+    "Nifty IT": "NSE_INDEX|Nifty IT",
+    "FinNifty": "NSE_INDEX|Nifty Fin Service"
+}
+
 HEAVYWEIGHTS = ["NSE_EQ|INE040A01034", "NSE_EQ|INE002A01018", "NSE_EQ|INE090A01021", "NSE_EQ|INE009A01021"]
+
 NIFTY_50_KEYS = list(set([
     "NSE_EQ|INE423A01024", "NSE_EQ|INE742F01042", "NSE_EQ|INE021A01026", "NSE_EQ|INE238A01034",
     "NSE_EQ|INE917I01010", "NSE_EQ|INE296A01024", "NSE_EQ|INE918I01026", "NSE_EQ|INE028A01039",
@@ -78,11 +95,12 @@ NIFTY_50_KEYS = list(set([
     "NSE_EQ|INE280A01028", "NSE_EQ|INE192A01025", "NSE_EQ|INE081A01020", "NSE_EQ|INE685A01028",
     "NSE_EQ|INE481G01011", "NSE_EQ|INE628A01036", "NSE_EQ|INE075A01022"
 ]))
+
 if 'oi_history' not in st.session_state:
     st.session_state.oi_history = {}
+
 def play_beep():
     st.components.v1.html(f'<audio autoplay><source src="{AUDIO_SRC}" type="audio/ogg"></audio>', height=0)
-
 # --- SMART MONEY + VOLUME ---
 def smart_money(price, prev_price, oi, prev_oi):
     if price > prev_price and oi > prev_oi:
@@ -100,6 +118,7 @@ def volume_signal(volume, avg_volume):
         return ""
 
 @st.cache_data(ttl=3600)
+@st.cache_data(ttl=3600)
 def get_previous_day_hl(instrument_key, token):
     encoded_key = requests.utils.quote(instrument_key, safe='')
     to_date = datetime.now(IST).strftime("%Y-%m-%d")
@@ -107,7 +126,7 @@ def get_previous_day_hl(instrument_key, token):
     url = f"{UPSTOX_API}/historical-candle/{encoded_key}/day/{to_date}/{from_date}"
     headers = {'Accept': 'application/json', 'Authorization': f'Bearer {token.strip()}'}
     try:
-        res = requests.get(url, headers=headers, timeout=8).json()
+        res = SESSION.get(url, headers=headers, timeout=5).json()
         if res.get('status') == 'success' and res.get('data', {}).get('candles'):
             today_str = datetime.now(IST).strftime("%Y-%m-%d")
             for c in res['data']['candles']:
@@ -117,13 +136,30 @@ def get_previous_day_hl(instrument_key, token):
         pass
     return None, None
 
+@st.cache_data(ttl=14400)
+def get_cached_past_1m_candles(instrument_key, token):
+    """पिछले 4 दिनों की 1-मिनट कैंडल्स को कैश करता है ताकि हर सेकंड डाउनलोड न करनी पड़ें"""
+    encoded_key = requests.utils.quote(instrument_key, safe='')
+    to_date = datetime.now(IST).strftime("%Y-%m-%d")
+    from_date = (datetime.now(IST) - timedelta(days=4)).strftime("%Y-%m-%d")
+    hist_url = f"{UPSTOX_API}/historical-candle/{encoded_key}/1minute/{to_date}/{from_date}"
+    headers = {'Accept': 'application/json', 'Authorization': f'Bearer {token.strip()}'}
+    try:
+        h_res = SESSION.get(hist_url, headers=headers, timeout=6).json()
+        if h_res.get('status') == 'success' and h_res.get('data', {}).get('candles'):
+            return h_res['data']['candles']
+    except Exception:
+        pass
+    return []
+
 def get_market_and_sectors_data():
     all_keys = NIFTY_50_KEYS + list(SECTOR_KEYS.values())
     url = f"{UPSTOX_API}/market-quote/quotes"
     try:
-        res = requests.get(url, headers=HEADERS, params={'instrument_key': ",".join(all_keys)}, timeout=8).json()
+        res = SESSION.get(url, headers=HEADERS, params={'instrument_key': ",".join(all_keys)}, timeout=4).json()
     except Exception as e:
         return pd.DataFrame(), 0, 0, 0, {}, f"API कनेक्शन एरर: {e}"
+    
     stocks_list, sectors_data = [], {}
     adv, dec, hw_green = 0, 0, 0
     if res.get('status') == 'success':
@@ -136,24 +172,18 @@ def get_market_and_sectors_data():
                 pct = round((net_chg / prev_close) * 100, 2) if prev_close > 0 else 0
                 sectors_data[sec_name] = {"ltp": round(ltp, 2), "pct": pct}
         for key, info in data_dict.items():
-            norm_key = key.replace(':', '|')
-            if norm_key not in NIFTY_50_KEYS:
+            inst_token = info.get('instrument_token', '')
+            if inst_token not in NIFTY_50_KEYS:
                 continue
             symbol = info.get('symbol', key.split('|')[-1])
             ltp, net_chg = info.get('last_price', 0), info.get('net_change', 0)
             prev_close = ltp - net_chg
             pct_chg = round((net_chg / prev_close) * 100, 2) if prev_close > 0 else 0
-            
-            # --- FIX: Raat ko bhi Adv/Dec aur Heavyweights dikhane ke liye ---
-            prev_close = info.get('ohlc', {}).get('close', 0) or info.get('prev_close', 0)
-            if prev_close == 0:
-                prev_close = info.get('last_price', 0)
-
-            if ltp > prev_close:
+            if net_chg > 0:
                 adv += 1
-                if norm_key in HEAVYWEIGHTS:
+                if inst_token in HEAVYWEIGHTS:
                     hw_green += 1
-            elif ltp < prev_close:
+            elif net_chg < 0:
                 dec += 1
             stocks_list.append({"Stock": symbol, "LTP": ltp, "Change %": pct_chg})
         df_stocks = pd.DataFrame(stocks_list)
@@ -163,41 +193,54 @@ def get_market_and_sectors_data():
     else:
         err_msg = res.get('errors', [{}])[0].get('message', 'टोकन अमान्य या एक्सपायर हो गया है')
         return pd.DataFrame(), 0, 0, 0, {}, err_msg
-        
-def get_5m_candles(instrument_key, is_futures=False):
+
+def get_5m_candles(instrument_key, token, is_futures=False):
     encoded_key = requests.utils.quote(instrument_key, safe='')
-    url = f"{UPSTOX_API}/historical-candle/intraday/{encoded_key}/1minute"
+    intra_url = f"{UPSTOX_API}/historical-candle/intraday/{encoded_key}/1minute"
+    
+    candles = list(get_cached_past_1m_candles(instrument_key, token))
     try:
-        res = requests.get(url, headers=HEADERS, timeout=8).json()
+        i_res = SESSION.get(intra_url, headers=HEADERS, timeout=4).json()
+        if i_res.get('status') == 'success' and i_res.get('data', {}).get('candles'):
+            candles.extend(i_res['data']['candles'])
     except Exception:
+        pass
+
+    if not candles:
         return pd.DataFrame()
-    if res.get('status') == 'success' and res.get('data', {}).get('candles'):
-        df = pd.DataFrame(res['data']['candles'], columns=['timestamp', 'open', 'high', 'low', 'close', 'volume', 'oi'])
-        df['timestamp'] = pd.to_datetime(df['timestamp'])
-        df = df.sort_values('timestamp').reset_index(drop=True).set_index('timestamp')
-        df_5m = df.resample('5min').agg({'open': 'first', 'high': 'max', 'low': 'min', 'close': 'last', 'volume': 'sum', 'oi': 'last'}).dropna()
-        if df_5m.empty:
-            return df_5m
-        if is_futures:
-            tp = (df_5m['high'] + df_5m['low'] + df_5m['close']) / 3
-            cum_vol = df_5m['volume'].cumsum()
-            df_5m['VWAP'] = np.where(cum_vol > 0, (tp * df_5m['volume']).cumsum() / cum_vol, df_5m['close'])
-        delta = df_5m['close'].diff()
-        gain = (delta.where(delta > 0, 0)).rolling(window=14).mean()
-        loss = (-delta.where(delta < 0, 0)).rolling(window=14).mean()
-        df_5m['RSI'] = 100 - (100 / (1 + (gain / loss)))
-        df_5m['EMA9'] = df_5m['close'].ewm(span=9, adjust=False).mean()
-        df_5m['EMA20'] = df_5m['close'].ewm(span=20, adjust=False).mean()
-        tr = pd.concat([df_5m['high'] - df_5m['low'], np.abs(df_5m['high'] - df_5m['close'].shift()), np.abs(df_5m['low'] - df_5m['close'].shift())], axis=1).max(axis=1)
-        up_move, down_move = df_5m['high'] - df_5m['high'].shift(), df_5m['low'].shift() - df_5m['low']
-        plus_dm = np.where((up_move > down_move) & (up_move > 0), up_move, 0.0)
-        minus_dm = np.where((down_move > up_move) & (down_move > 0), down_move, 0.0)
-        tr_smooth = tr.rolling(window=14).sum()
-        plus_di = 100 * (pd.Series(plus_dm, index=df_5m.index).rolling(window=14).sum() / tr_smooth)
-        minus_di = 100 * (pd.Series(minus_dm, index=df_5m.index).rolling(window=14).sum() / tr_smooth)
-        df_5m['ADX'] = ((np.abs(plus_di - minus_di) / (plus_di + minus_di)) * 100).rolling(window=14).mean()
+
+    df = pd.DataFrame(candles, columns=['timestamp', 'open', 'high', 'low', 'close', 'volume', 'oi'])
+    df['timestamp'] = pd.to_datetime(df['timestamp'])
+    df = df.drop_duplicates(subset=['timestamp']).sort_values('timestamp').reset_index(drop=True).set_index('timestamp')
+    df_5m = df.resample('5min').agg({'open': 'first', 'high': 'max', 'low': 'min', 'close': 'last', 'volume': 'sum', 'oi': 'last'}).dropna()
+    if df_5m.empty:
         return df_5m
-    return pd.DataFrame()
+
+    if is_futures:
+        today_date = datetime.now(IST).date()
+        is_today = (df_5m.index.date == today_date)
+        tp = (df_5m['high'] + df_5m['low'] + df_5m['close']) / 3
+        today_tp_vol = (tp * df_5m['volume']).where(is_today, 0)
+        today_vol = df_5m['volume'].where(is_today, 0)
+        cum_vol = today_vol.cumsum()
+        df_5m['VWAP'] = np.where(cum_vol > 0, today_tp_vol.cumsum() / cum_vol, df_5m['close'])
+
+    delta = df_5m['close'].diff()
+    gain = (delta.where(delta > 0, 0)).rolling(window=14).mean()
+    loss = (-delta.where(delta < 0, 0)).rolling(window=14).mean()
+    df_5m['RSI'] = 100 - (100 / (1 + (gain / loss)))
+    df_5m['EMA9'] = df_5m['close'].ewm(span=9, adjust=False).mean()
+    df_5m['EMA20'] = df_5m['close'].ewm(span=20, adjust=False).mean()
+
+    tr = pd.concat([df_5m['high'] - df_5m['low'], np.abs(df_5m['high'] - df_5m['close'].shift()), np.abs(df_5m['low'] - df_5m['close'].shift())], axis=1).max(axis=1)
+    up_move, down_move = df_5m['high'] - df_5m['high'].shift(), df_5m['low'].shift() - df_5m['low']
+    plus_dm = np.where((up_move > down_move) & (up_move > 0), up_move, 0.0)
+    minus_dm = np.where((down_move > up_move) & (down_move > 0), down_move, 0.0)
+    tr_smooth = tr.rolling(window=14).sum()
+    plus_di = 100 * (pd.Series(plus_dm, index=df_5m.index).rolling(window=14).sum() / tr_smooth)
+    minus_di = 100 * (pd.Series(minus_dm, index=df_5m.index).rolling(window=14).sum() / tr_smooth)
+    df_5m['ADX'] = ((np.abs(plus_di - minus_di) / (plus_di + minus_di)) * 100).rolling(window=14).mean()
+    return df_5m
 def analyze_index(name, cfg, adv, dec, hw_green, token):
     spot_df = get_5m_candles(cfg['spot_key'], token, is_futures=False)
     fut_df = get_5m_candles(cfg['fut_key'], token, is_futures=True)
