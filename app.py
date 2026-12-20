@@ -10,11 +10,9 @@ import pytz
 
 st.set_page_config(page_title="Ultra-Fast Nifty & Sensex Live Scanner", layout="wide")
 IST = pytz.timezone('Asia/Kolkata')
-
-UPSTOX_API = "https://api." + "https://upstox.com"
-UPSTOX_ASSETS = "https://assets." + "https://upstox.com"
-AUDIO_SRC = "https://actions." + "https://google.com"
-
+UPSTOX_API = "https://api.upstox.com/v2"
+UPSTOX_ASSETS = "https://assets.upstox.com"
+AUDIO_SRC = "https://actions.google.com"
 @st.cache_resource
 def get_http_session():
     return requests.Session()
