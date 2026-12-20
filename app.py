@@ -205,18 +205,34 @@ def get_previous_day_hl(instrument_key, token, ref_date_str=None):
 
 @st.cache_data(ttl=14400)
 def get_cached_past_1m_candles(instrument_key, token):
+@st.cache_data(ttl=14400, show_spinner=False)
+def _fetch_1m_candles_raw(instrument_key, token):
     encoded_key = requests.utils.quote(instrument_key, safe='')
     to_date = datetime.now(IST).strftime("%Y-%m-%d")
     from_date = (datetime.now(IST) - timedelta(days=5)).strftime("%Y-%m-%d")
     hist_url = f"{UPSTOX_API}/historical-candle/{encoded_key}/1minute/{to_date}/{from_date}"
     headers = {'Accept': 'application/json', 'Authorization': f'Bearer {token.strip()}'}
+    raw = SESSION.get(hist_url, headers=headers, timeout=8)
+    if not raw.text or not raw.text.strip():
+        return [], f"HTTP {raw.status_code}: खाली जवाब"
+    h_res = raw.json()
+    if h_res.get('status') == 'success' and h_res.get('data', {}).get('candles'):
+        return h_res['data']['candles'], None
+    err = h_res.get('errors', [{}])[0].get('message', str(h_res))
+    return [], f"HTTP {raw.status_code}: {err}"
+
+def get_cached_past_1m_candles(instrument_key, token):
     try:
-        h_res = SESSION.get(hist_url, headers=headers, timeout=6).json()
-        if h_res.get('status') == 'success' and h_res.get('data', {}).get('candles'):
-            return h_res['data']['candles']
-    except Exception:
-        pass
-    return []
+        candles, err = _fetch_1m_candles_raw(instrument_key, token)
+        if not candles:
+            _fetch_1m_candles_raw.clear()
+            st.sidebar.error(f"🔍 Candle API ({instrument_key.split('|')[-1]}): {err}")
+        return candles
+    except Exception as e:
+        _fetch_1m_candles_raw.clear()
+        st.sidebar.error(f"🔍 Candle Exception: {e}")
+        return []
+        
 
 def get_market_and_sectors_data(is_test_mode=False):
     all_keys = NIFTY_50_KEYS + list(SECTOR_KEYS.values())
