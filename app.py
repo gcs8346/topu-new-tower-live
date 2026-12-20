@@ -79,7 +79,8 @@ CONFIG = {
 }
 
 HEADERS = {'Accept': 'application/json', 'Authorization': f'Bearer {access_token.strip()}'}
-
+if 'oi_history' not in st.session_state:
+    st.session_state.oi_history = {}
 SECTOR_KEYS = {
     "India VIX": "NSE_INDEX|India VIX",
     "Bank Nifty": "NSE_INDEX|Nifty Bank",
