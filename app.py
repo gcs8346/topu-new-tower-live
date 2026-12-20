@@ -204,8 +204,6 @@ def get_previous_day_hl(instrument_key, token, ref_date_str=None):
     return None, None
 
 @st.cache_data(ttl=14400)
-def get_cached_past_1m_candles(instrument_key, token):
-@st.cache_data(ttl=14400, show_spinner=False)
 def _fetch_1m_candles_raw(instrument_key, token):
     encoded_key = requests.utils.quote(instrument_key, safe='')
     to_date = datetime.now(IST).strftime("%Y-%m-%d")
