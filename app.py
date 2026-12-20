@@ -279,7 +279,7 @@ def analyze_index(name, cfg, adv, dec, hw_green, token):
                     st.session_state.oi_history[key_pe] = p_oi
     except Exception:
         pass               
-pcr = round(total_pe_oi / total_ce_oi, 2) if total_ce_oi > 0 else 0
+    pcr = round(total_pe_oi / total_ce_oi, 2) if total_ce_oi > 0 else 0
     chg_pcr = round(total_pe_chg_oi / total_ce_chg_oi, 2) if total_ce_chg_oi > 0 else 0
     vol_pcr = round(total_pe_vol / total_ce_vol, 2) if total_ce_vol > 0 else 0
     
