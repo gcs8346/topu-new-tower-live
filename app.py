@@ -631,6 +631,123 @@ def analyze_index(name, cfg, adv, dec, hw_green, token, is_test_mode=False, test
         final_signal = "LIVE SENTIMENT: NEUTRAL (बराबर) 🟡"
         sub_detail = f"पॉजिटिव: {bullish_signals}  |  नेगेटिव: {bearish_signals} (दोनों तरफ बराबर दबाव)"
         bg_col = "#2b2918"
+    # 🎯 MASTER LIVE SENTIMENT (आपके मौजूदा 6-7 इंडिकेटर्स का निचोड़)
+    # 1. आपके Option Chain और अन्य इंडिकेटर्स से लाइव पॉइंट्स जोड़ना
+    bullish_signals = 0
+    bearish_signals = 0
+
+    # --- Option Chain (जो आपके कोड में पहले से चल रहे हैं) ---
+    if 'total_pe_oi' in locals() and 'total_ce_oi' in locals() and total_ce_oi > 0:
+        if (total_pe_oi / total_ce_oi) > 1.05: bullish_signals += 1
+        elif (total_pe_oi / total_ce_oi) < 0.90: bearish_signals += 1
+
+    if 'total_pe_chg_oi' in locals() and 'total_ce_chg_oi' in locals():
+        if total_pe_chg_oi > total_ce_chg_oi: bullish_signals += 1
+        elif total_ce_chg_oi > total_pe_chg_oi: bearish_signals += 1
+
+    if 'pe_diff' in locals() and 'ce_diff' in locals():
+        if pe_diff > ce_diff: bullish_signals += 1
+        elif ce_diff > pe_diff: bearish_signals += 1
+
+    if 'total_pe_vol' in locals() and 'total_ce_vol' in locals():
+        if total_pe_vol > total_ce_vol: bullish_signals += 1
+        elif total_ce_vol > total_pe_vol: bearish_signals += 1
+
+    # --- ✅ NAYA POINT 1: India VIX (Dar / Shaanti) ---
+    # VIX neeche = Shaant Market = Positive, VIX upar = Dar = Negative
+    try:
+        vix_val = None
+        for _k in ['india_vix','vix','vix_val','india_vix_val']:
+            if _k in locals() and locals()[_k] is not None:
+                vix_val = float(locals()[_k]); break
+        if vix_val is not None:
+            if vix_val < 14: bullish_signals += 1
+            elif vix_val > 16: bearish_signals += 1
+    except: pass
+
+    # --- ✅ NAYA POINT 2: Market Breadth (Adv vs Dec) ---
+    try:
+        adv_v = None; dec_v = None
+        for _k in ['adv','adv_count','n_adv','advance']:
+            if _k in locals(): adv_v = float(locals()[_k]); break
+        for _k in ['dec','dec_count','n_dec','decline']:
+            if _k in locals(): dec_v = float(locals()[_k]); break
+        if adv_v is not None and dec_v is not None:
+            if adv_v > dec_v: bullish_signals += 1
+            elif dec_v > adv_v: bearish_signals += 1
+    except: pass
+
+    # --- ✅ NAYA POINT 3: FII / DII (Subah wala Cash Data) ---
+    # Upstox me Live FII nahi milta, isliye NSE se try karega, na mile to skip - Error nahi dega
+    try:
+        if 'fii_net' not in st.session_state:
+            try:
+                _r = SESSION.get("https://www.nseindia.com/api/fiidiiTradeDate", headers={"User-Agent":"Mozilla/5.0"}, timeout=5)
+                _j = _r.json()
+                _fii = 0; _dii = 0
+                for _row in _j.get("data", []):
+                    if "FII" in str(_row.get("category","")): _fii = float(_row.get("buyValue",0)) - float(_row.get("sellValue",0))
+                    if "DII" in str(_row.get("category","")): _dii = float(_row.get("buyValue",0)) - float(_row.get("sellValue",0))
+                st.session_state.fii_net = _fii; st.session_state.dii_net = _dii
+            except: st.session_state.fii_net = 0; st.session_state.dii_net = 0
+        if st.session_state.get("fii_net",0) + st.session_state.get("dii_net",0) > 0: bullish_signals += 1
+        elif st.session_state.get("fii_net",0) + st.session_state.get("dii_net",0) < 0: bearish_signals += 1
+    except: pass
+
+    # --- ✅ NAYA POINT 4: Gift Nifty / Global (GIFT NIFTY Spot se compare) ---
+    try:
+        gift_val = None
+        for _k in ['gift_nifty','gift_nifty_val','gift','sgx_nifty']:
+            if _k in locals() and locals()[_k] is not None:
+                gift_val = float(locals()[_k]); break
+        if gift_val is not None and 'spot_close' in locals():
+            if gift_val > float(spot_close): bullish_signals += 1
+            elif gift_val < float(spot_close): bearish_signals += 1
+    except: pass
+
+    # --- आपके कोड के बाकी सभी लगे हुए इंडिकेटर्स (Auto-Scan) ---
+    checked_keys = set()
+    for var_name, var_val in list(locals().items()):
+        if var_name.startswith("_") or var_name in checked_keys:
+            continue
+        val_str = str(var_val).strip().lower()
+        if val_str in ["bullish", "strong bullish", "buy", "strong buy", "positive", "uptrend"]:
+            bullish_signals += 1
+            checked_keys.add(var_name)
+        elif val_str in ["bearish", "strong bearish", "sell", "strong sell", "negative", "downtrend"]:
+            bearish_signals += 1
+            checked_keys.add(var_name)
+
+    # 2. लाइव बदलाव पकड़ना (डेटा किस तरफ झुक रहा है?)
+    net_sentiment = bullish_signals - bearish_signals
+
+    if "prev_net_sentiment" not in st.session_state:
+        st.session_state.prev_net_sentiment = net_sentiment
+
+    if net_sentiment > st.session_state.prev_net_sentiment:
+        live_direction = "⬆️ डेटा POSITIVE हो रहा है"
+    elif net_sentiment < st.session_state.prev_net_sentiment:
+        live_direction = "⬇️ डेटा NEGATIVE हो रहा है"
+    else:
+        live_direction = "⏸️ डेटा स्थिर (Steady)"
+
+    st.session_state.prev_net_sentiment = net_sentiment
+
+    # 3. फाइनल फैसला (सिर्फ Positive या Negative)
+    if net_sentiment > 0:
+        final_signal = "LIVE SENTIMENT: POSITIVE (तेज़ी) 🟢"
+        sub_detail = f"पॉजिटिव इंडिकेटर्स: {bullish_signals}  |  नेगेटिव इंडिकेटर्स: {bearish_signals}"
+        bg_col = "#0b381e"
+        border_col = "#00e676"
+    elif net_sentiment < 0:
+        final_signal = "LIVE SENTIMENT: NEGATIVE (मंदी) 🔴"
+        sub_detail = f"नेगेटिव इंडिकेटर्स: {bearish_signals}  |  पॉजिटिव इंडिकेटर्स: {bullish_signals}"
+        bg_col = "#3b0e13"
+        border_col = "#ff5252"
+    else:
+        final_signal = "LIVE SENTIMENT: NEUTRAL (बराबर) 🟡"
+        sub_detail = f"पॉजिटिव: {bullish_signals}  |  नेगेटिव: {bearish_signals} (दोनों तरफ बराबर दबाव)"
+        bg_col = "#2b2918"
         border_col = "#ffd740"
 
     # 4. डैशबोर्ड पर Master Box दिखाना
