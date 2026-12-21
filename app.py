@@ -9,6 +9,54 @@ from datetime import datetime, timedelta
 import pytz
 
 st.set_page_config(page_title="Ultra-Fast Nifty & Sensex Live Scanner", layout="wide")
+# ==============================================================================
+# AUTO-BOX & DASHBOARD CARD STYLING (Paste right after st.set_page_config)
+# ==============================================================================
+st.markdown("""
+<style>
+    /* 1. Har metric (Spot, RSI, ADX, Range) ko ek saaf card/box mein badalna */
+    div[data-testid="stMetric"] {
+        background-color: #161b22;
+        border: 1px solid #30363d;
+        padding: 12px 15px;
+        border-radius: 10px;
+        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
+    }
+    div[data-testid="stMetricLabel"] {
+        font-size: 13px !important;
+        color: #8b949e !important;
+        font-weight: 600 !important;
+    }
+    div[data-testid="stMetricValue"] {
+        font-size: 22px !important;
+        font-weight: 700 !important;
+    }
+
+    /* 2. Har Alert / Status line (Neutral, Scalp, VIX Alert) ko chamakdar box banana */
+    div[data-testid="stAlert"] {
+        border-radius: 10px !important;
+        border-left-width: 6px !important;
+        padding: 12px 16px !important;
+        font-weight: 600 !important;
+        box-shadow: 0 3px 8px rgba(0, 0, 0, 0.25);
+        margin-top: 8px !important;
+        margin-bottom: 8px !important;
+    }
+
+    /* 3. Story/Text lines (Key Levels, Trend, Option Chain) ko alag-alag box mein pack karna */
+    div[data-testid="stMarkdownContainer"] p {
+        background-color: #12161f;
+        border: 1px solid #262c3a;
+        border-left: 4px solid #3b82f6;
+        padding: 8px 12px;
+        border-radius: 6px;
+        margin-bottom: 6px !important;
+        font-size: 14px;
+    }
+</style>
+""", unsafe_allow_html=True)
+# ==============================================================================
+
 IST = pytz.timezone('Asia/Kolkata')
 UPSTOX_API = "https://api.upstox.com/v2"
 UPSTOX_ASSETS = "https://assets.upstox.com/market-quote/instruments/exchange"
