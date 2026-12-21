@@ -16,7 +16,8 @@ st.markdown("""
 <style>
     /* 1. Har metric (Spot, RSI, ADX, Range) ko ek saaf card/box mein badalna */
     div[data-testid="stMetric"] {
-        background-color: rgba(255, 255, 255, 0.05);
+        background-color: rgba(255, 255, 255, 0.05); !important;
+        
         
         border: 1px solid #30363d;
         padding: 12px 15px;
@@ -46,7 +47,8 @@ st.markdown("""
 
     /* 3. Story/Text lines (Key Levels, Trend, Option Chain) ko alag-alag box mein pack karna */
     div[data-testid="stMarkdownContainer"] p {
-        background-color: rgba(255, 255, 255, 0.03);
+        background-color: rgba(255, 255, 255, 0.03); !important;
+        
         
         border: 1px solid #262c3a;
         border-left: 4px solid #3b82f6;
