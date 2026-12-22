@@ -439,16 +439,15 @@ def analyze_index(name, cfg, adv, dec, hw_green, token, is_test_mode=False, test
             mtf_trend = "🟢 15m Bullish"
         elif c15['close'] < c15['EMA9'] < c15['EMA20']:
             mtf_trend = "🔴 15m Bearish"
-
     pa_alerts = []
     spot_close = round(closed_candle['close'], 2)
-        
     live_spot_ltp = round(spot_df.iloc[-1]['close'], 2)
-
     is_bull_trap = is_bear_trap = is_pdl_sweep = is_pdh_sweep = False
     if len(today_df) > 4:
         if spot_close > orb_high and prev_candle['close'] <= orb_high:
             pa_alerts.append("🚀 ORB Breakout (Up)")
+            
+
         elif spot_close < orb_low and prev_candle['close'] >= orb_low:
             pa_alerts.append("🔻 ORB Breakdown (Down)")
         elif prev_candle['high'] > orb_high and spot_close < orb_high:
