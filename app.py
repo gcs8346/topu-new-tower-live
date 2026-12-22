@@ -134,7 +134,8 @@ with st.sidebar:
         
     refresh_sec = st.slider("⏱️ रिफ्रेश स्पीड (सेकंड में)", min_value=1, max_value=15, value=2, help="1 या 2 सेकंड सबसे तेज़ लाइव अपडेट के लिए")
     sound_alert = st.toggle("🔔 ब्रेकआउट साउंड अलर्ट", value=True)
-    
+    if st.button("🔄 Manual Refresh (तुरंत डेटा लाएं)", use_container_width=True):
+        st.rerun()          
     with st.expander("🛠️ एडवांस / Expiry सेटिंग्स"):
         nifty_fut = st.text_input("Nifty Futures Key", value=auto_keys["NIFTY"]["fut_key"])
         nifty_exp = st.text_input("Nifty Expiry (YYYY-MM-DD)", value=auto_keys["NIFTY"]["expiry"])
@@ -812,8 +813,10 @@ def analyze_index(name, cfg, adv, dec, hw_green, token, is_test_mode=False, test
     }
     st.title("⚡ Nifty & Sensex Pro Intraday + Gamma Blast Scanner")
 mode_badge = "🧪 ऑफ-मार्केट टेस्टिंग मोड" if test_mode else f"🔴 लाइव मोड | रिफ्रेश रेट: {refresh_sec}s"
-st.caption(f"अंतिम अपडेट: {datetime.now(IST).strftime('%d-%b-%Y %H:%M:%S')} IST | {mode_badge}")
-
+top_c1, top_c2 = st.columns([4, 1])
+top_c1.caption(f"अंतिम अपडेट: {datetime.now(IST).strftime('%d-%b-%Y %H:%M:%S')} IST | {mode_badge}")
+if top_c2.button("🔄 Refresh"):
+    st.rerun()    
 if not access_token:
     st.warning("👈 शुरू करने के लिए कृपया बाईं तरफ (Sidebar) अपना **Upstox Access Token** पेस्ट करें।")
     st.stop()
