@@ -709,16 +709,6 @@ def analyze_index(name, cfg, adv, dec, hw_green, token, is_test_mode=False, test
         live_dir = "⏸️ स्थिर"
 
     st.session_state[state_key] = net_sentiment
-
-    # 8. डैशबोर्ड पर हल्का और तेज़ सिग्नल दिखाना
-    if net_sentiment > 0:
-        st.success(f"**🎯 {idx_name} SENTIMENT: POSITIVE (तेज़ी) 🟢** | {live_dir} (पॉजिटिव: {bullish_signals}, नेगेटिव: {bearish_signals})")
-    elif net_sentiment < 0:
-        st.error(f"**🎯 {idx_name} SENTIMENT: NEGATIVE (मंदी) 🔴** | {live_dir} (नेगेटिव: {bearish_signals}, पॉजिटिव: {bullish_signals})")
-    else:
-        st.warning(f"**🎯 {idx_name} SENTIMENT: NEUTRAL 🟡** | {live_dir} (पॉजिटिव: {bullish_signals}, नेगेटिव: {bearish_signals})")
-    # ==============================================================================
-
         # ==============================================================================
     # 🎯 MASTER SENTIMENT CALCULATION (10 असली पैरामीटर्स + स्मार्ट मनी)
     # ==============================================================================
