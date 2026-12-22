@@ -633,25 +633,91 @@ def analyze_index(name, cfg, adv, dec, hw_green, token, is_test_mode=False, test
         bg_col = "#2b2918"
     # 🎯 MASTER LIVE SENTIMENT (आपके मौजूदा 6-7 इंडिकेटर्स का निचोड़)
     # 1. आपके Option Chain और अन्य इंडिकेटर्स से लाइव पॉइंट्स जोड़ना
-    bullish_signals = 0
+    # ==============================================================================
+    # 🎯 ULTRA-LIGHT LIVE SENTIMENT + SMART MONEY FILTER (NIFTY & SENSEX)
+    # ==============================================================================bullish_signals = 0
     bearish_signals = 0
 
-    # --- Option Chain (जो आपके कोड में पहले से चल रहे हैं) ---
+    # 1. Total PCR चेक
     if 'total_pe_oi' in locals() and 'total_ce_oi' in locals() and total_ce_oi > 0:
-        if (total_pe_oi / total_ce_oi) > 1.05: bullish_signals += 1
-        elif (total_pe_oi / total_ce_oi) < 0.90: bearish_signals += 1
+        if (total_pe_oi / total_ce_oi) > 1.05:
+            bullish_signals += 1
+        elif (total_pe_oi / total_ce_oi) < 0.90:
+            bearish_signals += 1
 
+    # 2. Intraday OI Change (नया पैसा किस तरफ लग रहा है)
     if 'total_pe_chg_oi' in locals() and 'total_ce_chg_oi' in locals():
-        if total_pe_chg_oi > total_ce_chg_oi: bullish_signals += 1
-        elif total_ce_chg_oi > total_pe_chg_oi: bearish_signals += 1
+        if total_pe_chg_oi > total_ce_chg_oi:
+            bullish_signals += 1
+        elif total_ce_chg_oi > total_pe_chg_oi:
+            bearish_signals += 1
 
+    # --- स्मार्ट मनी फ़िल्टर (Short Covering vs Long Unwinding) ---
+    # जब Call राइटर्स भागें (CE OI घटे) और Put राइटर्स आएं (PE OI बढ़े) -> तेज़ पलटी
+    if total_ce_chg_oi < 0 and total_pe_chg_oi > 0:
+        bullish_signals += 2
+    # जब Put राइटर्स भागें (PE OI घटे) और Call राइटर्स आएं (CE OI बढ़े) -> तेज़ गिरावट
+    elif total_pe_chg_oi < 0 and total_ce_chg_oi > 0:
+        bearish_signals += 2
+
+    # 3. OI Pressure (pe_diff vs ce_diff)
     if 'pe_diff' in locals() and 'ce_diff' in locals():
-        if pe_diff > ce_diff: bullish_signals += 1
-        elif ce_diff > pe_diff: bearish_signals += 1
+        if pe_diff > ce_diff:
+            bullish_signals += 1
+        elif ce_diff > pe_diff:
+            bearish_signals += 1
 
+    # 4. Option Volume Pressure (PE Vol vs CE Vol)
     if 'total_pe_vol' in locals() and 'total_ce_vol' in locals():
-        if total_pe_vol > total_ce_vol: bullish_signals += 1
-        elif total_ce_vol > total_pe_vol: bearish_signals += 1
+        if total_pe_vol > total_ce_vol:
+            bullish_signals += 1
+        elif total_ce_vol > total_pe_vol:
+            bearish_signals += 1
+
+    # 5. आपके बाकी लगे हुए सभी इंडिकेटर्स की ऑटो-गिनती (VWAP, EMA, ST, Futures आदि)
+    checked_keys = set()
+    for var_name, var_val in list(locals().items()):
+        if var_name.startswith("_") or var_name in checked_keys:
+            continue
+        val_str = str(var_val).strip().lower()
+        if val_str in ["bullish", "strong bullish", "buy", "strong buy", "positive", "uptrend"]:
+            bullish_signals += 1
+            checked_keys.add(var_name)
+        elif val_str in ["bearish", "strong bearish", "sell", "strong sell", "negative", "downtrend"]:
+            bearish_signals += 1
+            checked_keys.add(var_name)
+
+    # 6. इंडेक्स का नाम पहचानना (NIFTY या SENSEX)
+    idx_name = "INDEX"
+    for k in ["index_name", "symbol", "name", "idx"]:
+        if k in locals() and isinstance(locals()[k], str):
+            idx_name = locals()[k].upper()
+            break
+
+    # 7. लाइव बदलाव (Live Direction Shift) पकड़ना
+    net_sentiment = bullish_signals - bearish_signals
+    state_key = f"prev_sent_{idx_name}"
+
+    if state_key not in st.session_state:
+        st.session_state[state_key] = net_sentiment
+
+    if net_sentiment > st.session_state[state_key]:
+        live_dir = "⬆️ POSITIVE हो रहा है"
+    elif net_sentiment < st.session_state[state_key]:
+        live_dir = "⬇️ NEGATIVE हो रहा है"
+    else:
+        live_dir = "⏸️ स्थिर"
+
+    st.session_state[state_key] = net_sentiment
+
+    # 8. डैशबोर्ड पर हल्का और तेज़ सिग्नल दिखाना
+    if net_sentiment > 0:
+        st.success(f"**🎯 {idx_name} SENTIMENT: POSITIVE (तेज़ी) 🟢** | {live_dir} (पॉजिटिव: {bullish_signals}, नेगेटिव: {bearish_signals})")
+    elif net_sentiment < 0:
+        st.error(f"**🎯 {idx_name} SENTIMENT: NEGATIVE (मंदी) 🔴** | {live_dir} (नेगेटिव: {bearish_signals}, पॉजिटिव: {bullish_signals})")
+    else:
+        st.warning(f"**🎯 {idx_name} SENTIMENT: NEUTRAL 🟡** | {live_dir} (पॉजिटिव: {bullish_signals}, नेगेटिव: {bearish_signals})")
+    # ==============================================================================
 
     # --- ✅ NAYA POINT 1: India VIX (Dar / Shaanti) ---
     # VIX neeche = Shaant Market = Positive, VIX upar = Dar = Negative
@@ -677,23 +743,6 @@ def analyze_index(name, cfg, adv, dec, hw_green, token, is_test_mode=False, test
             elif dec_v > adv_v: bearish_signals += 1
     except: pass
 
-    # --- ✅ NAYA POINT 3: FII / DII (Subah wala Cash Data) ---
-    # Upstox me Live FII nahi milta, isliye NSE se try karega, na mile to skip - Error nahi dega
-    try:
-        if 'fii_net' not in st.session_state:
-            try:
-                _r = SESSION.get("https://www.nseindia.com/api/fiidiiTradeDate", headers={"User-Agent":"Mozilla/5.0"}, timeout=5)
-                _j = _r.json()
-                _fii = 0; _dii = 0
-                for _row in _j.get("data", []):
-                    if "FII" in str(_row.get("category","")): _fii = float(_row.get("buyValue",0)) - float(_row.get("sellValue",0))
-                    if "DII" in str(_row.get("category","")): _dii = float(_row.get("buyValue",0)) - float(_row.get("sellValue",0))
-                st.session_state.fii_net = _fii; st.session_state.dii_net = _dii
-            except: st.session_state.fii_net = 0; st.session_state.dii_net = 0
-        if st.session_state.get("fii_net",0) + st.session_state.get("dii_net",0) > 0: bullish_signals += 1
-        elif st.session_state.get("fii_net",0) + st.session_state.get("dii_net",0) < 0: bearish_signals += 1
-    except: pass
-
     # --- ✅ NAYA POINT 4: Gift Nifty / Global (GIFT NIFTY Spot se compare) ---
     try:
         gift_val = None
@@ -704,69 +753,7 @@ def analyze_index(name, cfg, adv, dec, hw_green, token, is_test_mode=False, test
             if gift_val > float(spot_close): bullish_signals += 1
             elif gift_val < float(spot_close): bearish_signals += 1
     except: pass
-
-    # --- आपके कोड के बाकी सभी लगे हुए इंडिकेटर्स (Auto-Scan) ---
-    checked_keys = set()
-    for var_name, var_val in list(locals().items()):
-        if var_name.startswith("_") or var_name in checked_keys:
-            continue
-        val_str = str(var_val).strip().lower()
-        if val_str in ["bullish", "strong bullish", "buy", "strong buy", "positive", "uptrend"]:
-            bullish_signals += 1
-            checked_keys.add(var_name)
-        elif val_str in ["bearish", "strong bearish", "sell", "strong sell", "negative", "downtrend"]:
-            bearish_signals += 1
-            checked_keys.add(var_name)
-
-    # 2. लाइव बदलाव पकड़ना (डेटा किस तरफ झुक रहा है?)
-    net_sentiment = bullish_signals - bearish_signals
-
-    if "prev_net_sentiment" not in st.session_state:
-        st.session_state.prev_net_sentiment = net_sentiment
-
-    if net_sentiment > st.session_state.prev_net_sentiment:
-        live_direction = "⬆️ डेटा POSITIVE हो रहा है"
-    elif net_sentiment < st.session_state.prev_net_sentiment:
-        live_direction = "⬇️ डेटा NEGATIVE हो रहा है"
-    else:
-        live_direction = "⏸️ डेटा स्थिर (Steady)"
-
-    st.session_state.prev_net_sentiment = net_sentiment
-
-    # 3. फाइनल फैसला (सिर्फ Positive या Negative)
-    if net_sentiment > 0:
-        final_signal = "LIVE SENTIMENT: POSITIVE (तेज़ी) 🟢"
-        sub_detail = f"पॉजिटिव इंडिकेटर्स: {bullish_signals}  |  नेगेटिव इंडिकेटर्स: {bearish_signals}"
-        bg_col = "#0b381e"
-        border_col = "#00e676"
-    elif net_sentiment < 0:
-        final_signal = "LIVE SENTIMENT: NEGATIVE (मंदी) 🔴"
-        sub_detail = f"नेगेटिव इंडिकेटर्स: {bearish_signals}  |  पॉजिटिव इंडिकेटर्स: {bullish_signals}"
-        bg_col = "#3b0e13"
-        border_col = "#ff5252"
-    else:
-        final_signal = "LIVE SENTIMENT: NEUTRAL (बराबर) 🟡"
-        sub_detail = f"पॉजिटिव: {bullish_signals}  |  नेगेटिव: {bearish_signals} (दोनों तरफ बराबर दबाव)"
-        bg_col = "#2b2918"
-        border_col = "#ffd740"
-
-    # 4. डैशबोर्ड पर Master Box दिखाना
-    st.markdown(f"""
-    <div style="background-color: {bg_col}; border-left: 8px solid {border_col}; padding: 16px 20px; border-radius: 10px; margin: 10px 0px; box-shadow: 0 4px 12px rgba(0,0,0,0.4);">
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px;">
-            <span style="font-size: 12px; color: #cccccc; font-weight: 700; letter-spacing: 0.8px;">🎯 COMBINED LIVE MARKET SENTIMENT</span>
-            <span style="font-size: 12px; color: {border_col}; font-weight: 700; background: rgba(0,0,0,0.35); padding: 3px 10px; border-radius: 6px;">{live_direction}</span>
-        </div>
-        <div style="font-size: 26px; font-weight: 900; color: #ffffff; margin: 4px 0px;">
-            {final_signal}
-        </div>
-        <div style="font-size: 13.5px; color: #e0e0e0; font-weight: 600;">
-            {sub_detail}
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
-    # ==============================================================================
-
+    
 
     # --- 2. तेज़ SCALPING सिग्नल इंजन (मुख्य ब्रेकआउट से पहले आने वाले सेटअप्स) ---
     scalp_dir = "NONE"
