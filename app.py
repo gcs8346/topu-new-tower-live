@@ -719,42 +719,55 @@ def analyze_index(name, cfg, adv, dec, hw_green, token, is_test_mode=False, test
         st.warning(f"**🎯 {idx_name} SENTIMENT: NEUTRAL 🟡** | {live_dir} (पॉजिटिव: {bullish_signals}, नेगेटिव: {bearish_signals})")
     # ==============================================================================
 
-    # --- ✅ NAYA POINT 1: India VIX (Dar / Shaanti) ---
-    # VIX neeche = Shaant Market = Positive, VIX upar = Dar = Negative
-    try:
-        vix_val = None
-        for _k in ['india_vix','vix','vix_val','india_vix_val']:
-            if _k in locals() and locals()[_k] is not None:
-                vix_val = float(locals()[_k]); break
-        if vix_val is not None:
-            if vix_val < 14: bullish_signals += 1
-            elif vix_val > 16: bearish_signals += 1
-    except: pass
+        # ==============================================================================
+    # 🎯 MASTER SENTIMENT CALCULATION (10 असली पैरामीटर्स + स्मार्ट मनी)
+    # ==============================================================================
+    bull_pts = 0
+    bear_pts = 0
 
-    # --- ✅ NAYA POINT 2: Market Breadth (Adv vs Dec) ---
-    try:
-        adv_v = None; dec_v = None
-        for _k in ['adv','adv_count','n_adv','advance']:
-            if _k in locals(): adv_v = float(locals()[_k]); break
-        for _k in ['dec','dec_count','n_dec','decline']:
-            if _k in locals(): dec_v = float(locals()[_k]); break
-        if adv_v is not None and dec_v is not None:
-            if adv_v > dec_v: bullish_signals += 1
-            elif dec_v > adv_v: bearish_signals += 1
-    except: pass
+    # 1. Option Chain: Total PCR
+    if pcr > 1.05: bull_pts += 1
+    elif 0 < pcr < 0.90: bear_pts += 1
 
-    # --- ✅ NAYA POINT 4: Gift Nifty / Global (GIFT NIFTY Spot se compare) ---
-    try:
-        gift_val = None
-        for _k in ['gift_nifty','gift_nifty_val','gift','sgx_nifty']:
-            if _k in locals() and locals()[_k] is not None:
-                gift_val = float(locals()[_k]); break
-        if gift_val is not None and 'spot_close' in locals():
-            if gift_val > float(spot_close): bullish_signals += 1
-            elif gift_val < float(spot_close): bearish_signals += 1
-    except: pass
-    
+    # 2. Option Chain: Intraday OI Change + Smart Money (Short Covering / Unwinding)
+    if total_pe_chg_oi > total_ce_chg_oi: bull_pts += 1
+    elif total_ce_chg_oi > total_pe_chg_oi: bear_pts += 1
 
+    if total_ce_chg_oi < 0 and total_pe_chg_oi > 0:
+        bull_pts += 2   # Short Covering (तेज़ पलटी)
+    elif total_pe_chg_oi < 0 and total_ce_chg_oi > 0:
+        bear_pts += 2   # Long Unwinding (तेज़ गिरावट)
+
+    # 3. Option Chain: OI Difference और Volume Pressure
+    if pe_diff > ce_diff: bull_pts += 1
+    elif ce_diff > pe_diff: bear_pts += 1
+
+    if total_pe_vol > total_ce_vol: bull_pts += 1
+    elif total_ce_vol > total_pe_vol: bear_pts += 1
+
+    # 4. चार्ट ट्रेंड (VWAP, EMA 9/20, Supertrend, 15m MTF)
+    if above_vwap: bull_pts += 1
+    elif below_vwap: bear_pts += 1
+
+    if ema_bull: bull_pts += 1
+    elif ema_bear: bear_pts += 1
+
+    if st_bull: bull_pts += 1
+    else: bear_pts += 1
+
+    if "Bullish" in mtf_trend: bull_pts += 1
+    elif "Bearish" in mtf_trend: bear_pts += 1
+
+    # 5. Futures Smart Money और Market Breadth (Adv/Dec + Heavyweights)
+    if "Smart IN" in sm_status or "Covering" in sm_status: bull_pts += 1
+    elif "Smart OUT" in sm_status or "Bhag rahe" in sm_status: bear_pts += 1
+
+    if adv > dec: bull_pts += 1
+    elif dec > adv: bear_pts += 1
+
+    if hw_green >= 3: bull_pts += 1
+    elif hw_green <= 1: bear_pts += 1
+    # ==============================================================================
     # --- 2. तेज़ SCALPING सिग्नल इंजन (मुख्य ब्रेकआउट से पहले आने वाले सेटअप्स) ---
     scalp_dir = "NONE"
     scalp_reason = ""
@@ -804,7 +817,8 @@ def analyze_index(name, cfg, adv, dec, hw_green, token, is_test_mode=False, test
         "ce_diff": ce_diff, "pe_diff": pe_diff, "ce_gamma": ce_gamma, "pe_gamma": pe_gamma,
         "signal": signal, "gamma_blast": gamma_blast, "is_choppy_time": is_choppy_time,
         "sl": round((r_high + r_low) / 2, 1), "t1": t1, "t2": t2,
-        "scalp_dir": scalp_dir, "scalp_reason": scalp_reason, "scalp_t": scalp_t, "scalp_sl": scalp_sl
+        "scalp_dir": scalp_dir, "scalp_reason": scalp_reason, "scalp_t": scalp_t, "scalp_sl": scalp_sl,        "bull_pts": bull_pts, "bear_pts": bear_pts
+        
     }
     st.title("⚡ Nifty & Sensex Pro Intraday + Gamma Blast Scanner")
 mode_badge = "🧪 ऑफ-मार्केट टेस्टिंग मोड" if test_mode else f"🔴 लाइव मोड | रिफ्रेश रेट: {refresh_sec}s"
@@ -860,6 +874,35 @@ for idx_name, data, col in [("NIFTY", nifty_data, col_nifty), ("SENSEX", sensex_
         if data["status"] == "waiting":
             st.info(data["msg"])
             continue
+                # --- 🎯 MASTER LIVE SENTIMENT BOX ---
+        b_pts = data.get("bull_pts", 0)
+        s_pts = data.get("bear_pts", 0)
+        
+        # India VIX का असर जोड़ना (VIX गिरे = तेज़ी, VIX तेज़ी से बढ़े = मंदी)
+        vix_pct = sectors_data.get("India VIX", {}).get("pct", 0)
+        if vix_pct <= -2.0: b_pts += 1
+        elif vix_pct >= 3.0: s_pts += 1
+
+        net_sent = b_pts - s_pts
+        s_key = f"prev_sent_{idx_name}"
+        if s_key not in st.session_state:
+            st.session_state[s_key] = net_sent
+
+        if net_sent > st.session_state[s_key]:
+            dir_txt = "⬆️ POSITIVE हो रहा है"
+        elif net_sent < st.session_state[s_key]:
+            dir_txt = "⬇️ NEGATIVE हो रहा है"
+        else:
+            dir_txt = "⏸️ स्थिर"
+        st.session_state[s_key] = net_sent
+
+        if net_sent > 0:
+            st.success(f"**🎯 {idx_name} SENTIMENT: POSITIVE (तेज़ी / CALL) 🟢** | {dir_txt} (पॉजिटिव: {b_pts}, नेगेटिव: {s_pts})")
+        elif net_sent < 0:
+            st.error(f"**🎯 {idx_name} SENTIMENT: NEGATIVE (मंदी / PUT) 🔴** | {dir_txt} (नेगेटिव: {s_pts}, पॉजिटिव: {b_pts})")
+        else:
+            st.warning(f"**🎯 {idx_name} SENTIMENT: NEUTRAL (साइडवेज़) 🟡** | {dir_txt} (पॉजिटिव: {b_pts}, नेगेटिव: {s_pts})")
+            
             
         m1, m2, m3, m4 = st.columns(4)
         m1.metric("Spot (5m)", f"₹{data['spot']}", delta=f"Basis: {data['fut_basis']:+}")
