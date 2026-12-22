@@ -441,7 +441,8 @@ def analyze_index(name, cfg, adv, dec, hw_green, token, is_test_mode=False, test
             mtf_trend = "🔴 15m Bearish"
 
     pa_alerts = []
-    spot_close = round(closed_candle['close'], 2)
+    live_spot_ltp = round(spot_df.iloc[-1]['close'], 2)
+
     is_bull_trap = is_bear_trap = is_pdl_sweep = is_pdh_sweep = False
     if len(today_df) > 4:
         if spot_close > orb_high and prev_candle['close'] <= orb_high:
@@ -792,7 +793,7 @@ def analyze_index(name, cfg, adv, dec, hw_green, token, is_test_mode=False, test
         scalp_sl = round(spot_close + scalp_sl_pts, 1)
 
     return {
-        "status": "ok", "spot": spot_close, "day_high": day_high, "day_low": day_low, "sim_time": sim_time_str,
+        "status": "ok", "spot": live_spot_ltp, "day_high": day_high, "day_low": day_low, "sim_time": sim_time_str,
         "pdh": pdh, "pdl": pdl, "orb_high": orb_high, "orb_low": orb_low, "r_high": round(r_high, 2), "r_low": round(r_low, 2), "r_size": r_size,
         "rsi": round(closed_candle['RSI'], 1) if not pd.isna(closed_candle['RSI']) else 0,
         "adx": adx_val, "ema9": ema9_val,
