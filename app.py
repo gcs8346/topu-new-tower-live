@@ -414,8 +414,6 @@ def get_5m_candles(instrument_key, token, is_futures=False, is_test_mode=False, 
         df_15m['EMA20'] = df_15m['close'].ewm(span=20, adjust=False).mean()
 
     return df_1m, df_15m, active_date
-    
-
 def analyze_index(name, cfg, adv, dec, hw_green, token, is_test_mode=False, test_limit=75):
     spot_df, spot_15m, active_date = get_5m_candles(cfg['spot_key'], token, is_futures=False, is_test_mode=is_test_mode, test_limit=test_limit)
     fut_df, _, _ = get_5m_candles(cfg['fut_key'], token, is_futures=True, is_test_mode=is_test_mode, test_limit=test_limit)
@@ -423,12 +421,14 @@ def analyze_index(name, cfg, adv, dec, hw_green, token, is_test_mode=False, test
     ref_date_str = active_date.strftime("%Y-%m-%d") if active_date else None
     pdh, pdl = get_previous_day_hl(cfg['spot_key'], token, ref_date_str)
     
-    if len(spot_df) < 10 or len(fut_df) < 10:
+    if len(spot_df) < 35 or len(fut_df) < 35:
         return {"status": "waiting", "msg": "कैंडल डेटा लोड हो रहा है (या मार्केट बंद है — कृपया टेस्टिंग मोड चालू करें)..."}
 
+    # लाइव मोड में चालू कैंडल (iloc[-1]) में Live LTP इंजेक्ट है, इसलिए इंडिकेटर्स भी लाइव रिएक्ट करेंगे
+    active_candle = spot_df.iloc[-1] if not is_test_mode else spot_df.iloc[-2]
     closed_candle, prev_candle = spot_df.iloc[-2], spot_df.iloc[-3]
     closed_fut, prev_fut = fut_df.iloc[-2], fut_df.iloc[-3]
-    sim_time_str = closed_candle.name.strftime("%d-%b %H:%M")
+    sim_time_str = active_candle.name.strftime("%d-%b %H:%M")
 
     today_df = spot_df[spot_df.index.date == active_date]
     day_high = round(today_df['high'].max(), 2) if not today_df.empty else round(spot_df['high'].iloc[-1], 2)
@@ -437,23 +437,27 @@ def analyze_index(name, cfg, adv, dec, hw_green, token, is_test_mode=False, test
     orb_high = round(orb_df['high'].max(), 2) if not orb_df.empty else day_high
     orb_low = round(orb_df['low'].min(), 2) if not orb_df.empty else day_low
     
-    window = spot_df.iloc[-8:-2]
+    # 1-मिनट कैंडल के हिसाब से पिछले 30 मिनट की रेंज (-32:-2)
+    window = spot_df.iloc[-32:-2]
     r_high, r_low = window['high'].max(), window['low'].min()
     r_size = round(r_high - r_low, 1)
     
-    avg_vol = fut_df['volume'].iloc[-8:-2].mean()
+    avg_vol = fut_df['volume'].iloc[-32:-2].mean()
     vol_ratio = round(closed_fut['volume'] / avg_vol, 1) if avg_vol > 0 else 0
     vol_spike = vol_ratio >= 1.5
     
     sm_status = smart_money(closed_fut['close'], prev_fut['close'], closed_fut['oi'], prev_fut['oi'])
     vol_2x_tag = volume_signal(closed_fut['volume'], avg_vol)
-    fut_basis = round(closed_fut['close'] - closed_candle['close'], 1)
     
-    above_vwap = closed_fut['close'] > closed_fut['VWAP']
-    below_vwap = closed_fut['close'] < closed_fut['VWAP']
-    ema_bull = closed_candle['close'] > closed_candle['EMA9'] > closed_candle['EMA20']
-    ema_bear = closed_candle['close'] < closed_candle['EMA9'] < closed_candle['EMA20']
-    st_bull = bool(closed_candle['ST_UP'])
+    live_spot_ltp = round(spot_df.iloc[-1]['close'], 2)
+    live_fut_ltp = round(fut_df.iloc[-1]['close'], 2)
+    fut_basis = round(live_fut_ltp - live_spot_ltp, 1)
+    
+    above_vwap = live_fut_ltp > active_candle.get('VWAP', fut_df.iloc[-1]['VWAP'])
+    below_vwap = live_fut_ltp < active_candle.get('VWAP', fut_df.iloc[-1]['VWAP'])
+    ema_bull = active_candle['close'] > active_candle['EMA9'] > active_candle['EMA20']
+    ema_bear = active_candle['close'] < active_candle['EMA9'] < active_candle['EMA20']
+    st_bull = bool(active_candle['ST_UP'])
     
     mtf_trend = "⚪ Neutral"
     if len(spot_15m) >= 2 and 'EMA9' in spot_15m.columns:
@@ -462,15 +466,14 @@ def analyze_index(name, cfg, adv, dec, hw_green, token, is_test_mode=False, test
             mtf_trend = "🟢 15m Bullish"
         elif c15['close'] < c15['EMA9'] < c15['EMA20']:
             mtf_trend = "🔴 15m Bearish"
+            
     pa_alerts = []
-    spot_close = round(closed_candle['close'], 2)
-    live_spot_ltp = round(spot_df.iloc[-1]['close'], 2)
+    # हर सेकंड लाइव टिक पर प्राइस एक्शन और ब्रेकआउट ट्रिगर के लिए spot_close में live_spot_ltp डाला गया
+    spot_close = live_spot_ltp if not is_test_mode else round(closed_candle['close'], 2)
     is_bull_trap = is_bear_trap = is_pdl_sweep = is_pdh_sweep = False
-    if len(today_df) > 4:
+    if len(today_df) > 15:
         if spot_close > orb_high and prev_candle['close'] <= orb_high:
             pa_alerts.append("🚀 ORB Breakout (Up)")
-            
-
         elif spot_close < orb_low and prev_candle['close'] >= orb_low:
             pa_alerts.append("🔻 ORB Breakdown (Down)")
         elif prev_candle['high'] > orb_high and spot_close < orb_high:
@@ -559,7 +562,7 @@ def analyze_index(name, cfg, adv, dec, hw_green, token, is_test_mode=False, test
     chg_pcr = round(total_pe_chg_oi / total_ce_chg_oi, 2) if total_ce_chg_oi > 0 else 0
     vol_pcr = round(total_pe_vol / total_ce_vol, 2) if total_ce_vol > 0 else 0
     
-    curr_time = closed_candle.name.time() if is_test_mode else datetime.now(IST).time()
+    curr_time = active_candle.name.time() if is_test_mode else datetime.now(IST).time()
     is_expiry = (active_date.strftime("%Y-%m-%d") == cfg['expiry'])
     is_after_1pm = (curr_time >= datetime.strptime("13:00", "%H:%M").time())
     
@@ -568,27 +571,29 @@ def analyze_index(name, cfg, adv, dec, hw_green, token, is_test_mode=False, test
         (datetime.strptime("12:00", "%H:%M").time() <= curr_time <= datetime.strptime("13:15", "%H:%M").time())
     )
     
-    adx_val = round(closed_candle['ADX'], 1) if not pd.isna(closed_candle['ADX']) else 0
-    ema9_val = round(closed_candle['EMA9'], 1) if not pd.isna(closed_candle['EMA9']) else round((r_high + r_low) / 2, 1)
+    adx_val = round(active_candle['ADX'], 1) if not pd.isna(active_candle['ADX']) else 0
+    ema9_val = round(active_candle['EMA9'], 1) if not pd.isna(active_candle['EMA9']) else round((r_high + r_low) / 2, 1)
     
-    # --- 1. मुख्य ब्रेकआउट सिग्नल ---
+    # --- 1. मुख्य ब्रेकआउट सिग्नल (1m + Live Tick पर तुरंत ट्रिगर) ---
     signal, gamma_blast = "NEUTRAL", False
     t1 = t2 = 0
     
     if r_size <= cfg['max_range'] and adx_val >= 20:
-        if closed_candle['close'] > r_high and closed_candle['RSI'] > 60 and vol_spike and above_vwap and ema_bull and adv >= 30 and hw_green >= 3:
+        if spot_close > r_high and active_candle['RSI'] > 60 and vol_spike and above_vwap and ema_bull and adv >= 30 and hw_green >= 3:
             signal = "BULLISH"
             t1 = round(spot_close + (r_size * 1.5), 1)
             t2 = round(spot_close + (r_size * 2.5), 1)
             if is_expiry and is_after_1pm and ce_gamma >= cfg['gamma_threshold'] and ce_diff < 0:
                 gamma_blast = True
-        elif closed_candle['close'] < r_low and closed_candle['RSI'] < 40 and vol_spike and below_vwap and ema_bear and dec >= 30 and hw_green <= 1:
+        elif spot_close < r_low and active_candle['RSI'] < 40 and vol_spike and below_vwap and ema_bear and dec >= 30 and hw_green <= 1:
             signal = "BEARISH"
             t1 = round(spot_close - (r_size * 1.5), 1)
             t2 = round(spot_close - (r_size * 2.5), 1)
             if is_expiry and is_after_1pm and pe_gamma >= cfg['gamma_threshold'] and pe_diff < 0:
                 gamma_blast = True
-    # ==============================================================================
+    # ==================================
+    
+==================================================
     # 🎯 MASTER LIVE SENTIMENT (आपके मौजूदा 6-7 इंडिकेटर्स का निचोड़)
     # ==============================================================================
 
