@@ -330,18 +330,32 @@ def get_market_and_sectors_data(is_test_mode=False):
     else:
         err_msg = res.get('errors', [{}])[0].get('message', 'टोकन अमान्य या एक्सपायर हो गया है')
         return pd.DataFrame(), 0, 0, 0, {}, err_msg
+def get_live_ltp(instrument_key):
+    try:
+        res = SESSION.get(f"{UPSTOX_API}/market-quote/ltp", headers=HEADERS, params={'instrument_key': instrument_key}, timeout=2).json()
+        if res.get('status') == 'success':
+            data = res.get('data', {})
+            info = data.get(instrument_key) or data.get(instrument_key.replace('|', ':'))
+            if info:
+                return info.get('last_price')
+    except Exception:
+        pass
+    return None
+
 def get_5m_candles(instrument_key, token, is_futures=False, is_test_mode=False, test_limit=75):
     encoded_key = requests.utils.quote(instrument_key, safe='')
     intra_url = f"{UPSTOX_API}/historical-candle/intraday/{encoded_key}/1minute"
     
     candles = list(get_cached_past_1m_candles(instrument_key, token))
+    live_ltp = None
     if not is_test_mode:
         try:
-            i_res = SESSION.get(intra_url, headers=HEADERS, timeout=4).json()
+            i_res = SESSION.get(intra_url, headers=HEADERS, timeout=3).json()
             if i_res.get('status') == 'success' and i_res.get('data', {}).get('candles'):
                 candles.extend(i_res['data']['candles'])
         except Exception:
             pass
+        live_ltp = get_live_ltp(instrument_key)
 
     if not candles:
         return pd.DataFrame(), pd.DataFrame(), None
@@ -350,48 +364,57 @@ def get_5m_candles(instrument_key, token, is_futures=False, is_test_mode=False, 
     df['timestamp'] = pd.to_datetime(df['timestamp'])
     df = df.drop_duplicates(subset=['timestamp']).sort_values('timestamp').reset_index(drop=True).set_index('timestamp')
     
-    df_5m = df.resample('5min').agg({'open': 'first', 'high': 'max', 'low': 'min', 'close': 'last', 'volume': 'sum', 'oi': 'last'}).dropna()
-    if df_5m.empty:
-        return df_5m, pd.DataFrame(), None
+    # अब 5min की जगह सीधे 1-मिनट कैंडल इस्तेमाल होगी (तेज़ सिग्नल के लिए)
+    df_1m = df.copy()
+    if df_1m.empty:
+        return df_1m, pd.DataFrame(), None
 
-    active_date = df_5m.index[-1].date() if is_test_mode else datetime.now(IST).date()
+    active_date = df_1m.index[-1].date() if is_test_mode else datetime.now(IST).date()
 
     if is_test_mode:
-        past_days = df_5m[df_5m.index.date < active_date]
-        last_day_df = df_5m[df_5m.index.date == active_date].iloc[:test_limit]
-        df_5m = pd.concat([past_days, last_day_df])
+        past_days = df_1m[df_1m.index.date < active_date]
+        # टेस्ट मोड के 5m स्लाइडर (12-75) को 1m कैंडल्स (x5) में बदला गया
+        last_day_df = df_1m[df_1m.index.date == active_date].iloc[:test_limit * 5]
+        df_1m = pd.concat([past_days, last_day_df])
+    elif live_ltp is not None and len(df_1m) > 0:
+        # चालू 1-मिनट कैंडल में हर सेकंड का Live LTP इंजेक्ट करें
+        df_1m.iloc[-1, df_1m.columns.get_loc('close')] = live_ltp
+        df_1m.iloc[-1, df_1m.columns.get_loc('high')] = max(df_1m.iloc[-1]['high'], live_ltp)
+        df_1m.iloc[-1, df_1m.columns.get_loc('low')] = min(df_1m.iloc[-1]['low'], live_ltp)
 
     if is_futures:
-        is_active_day = (df_5m.index.date == active_date)
-        tp = (df_5m['high'] + df_5m['low'] + df_5m['close']) / 3
-        day_tp_vol = (tp * df_5m['volume']).where(is_active_day, 0)
-        day_vol = df_5m['volume'].where(is_active_day, 0)
+        is_active_day = (df_1m.index.date == active_date)
+        tp = (df_1m['high'] + df_1m['low'] + df_1m['close']) / 3
+        day_tp_vol = (tp * df_1m['volume']).where(is_active_day, 0)
+        day_vol = df_1m['volume'].where(is_active_day, 0)
         cum_vol = day_vol.cumsum()
-        df_5m['VWAP'] = np.where(cum_vol > 0, day_tp_vol.cumsum() / cum_vol, df_5m['close'])
+        df_1m['VWAP'] = np.where(cum_vol > 0, day_tp_vol.cumsum() / cum_vol, df_1m['close'])
 
-    delta = df_5m['close'].diff()
+    delta = df_1m['close'].diff()
     gain = (delta.where(delta > 0, 0)).rolling(window=14).mean()
     loss = (-delta.where(delta < 0, 0)).rolling(window=14).mean()
-    df_5m['RSI'] = 100 - (100 / (1 + (gain / loss)))
-    df_5m['EMA9'] = df_5m['close'].ewm(span=9, adjust=False).mean()
-    df_5m['EMA20'] = df_5m['close'].ewm(span=20, adjust=False).mean()
-    df_5m['ST_UP'] = calculate_supertrend(df_5m, period=7, multiplier=3.0)
+    df_1m['RSI'] = 100 - (100 / (1 + (gain / loss)))
+    df_1m['EMA9'] = df_1m['close'].ewm(span=9, adjust=False).mean()
+    df_1m['EMA20'] = df_1m['close'].ewm(span=20, adjust=False).mean()
+    df_1m['ST_UP'] = calculate_supertrend(df_1m, period=7, multiplier=3.0)
 
-    tr = pd.concat([df_5m['high'] - df_5m['low'], np.abs(df_5m['high'] - df_5m['close'].shift()), np.abs(df_5m['low'] - df_5m['close'].shift())], axis=1).max(axis=1)
-    up_move, down_move = df_5m['high'] - df_5m['high'].shift(), df_5m['low'].shift() - df_5m['low']
+    tr = pd.concat([df_1m['high'] - df_1m['low'], np.abs(df_1m['high'] - df_1m['close'].shift()), np.abs(df_1m['low'] - df_1m['close'].shift())], axis=1).max(axis=1)
+    up_move, down_move = df_1m['high'] - df_1m['high'].shift(), df_1m['low'].shift() - df_1m['low']
     plus_dm = np.where((up_move > down_move) & (up_move > 0), up_move, 0.0)
     minus_dm = np.where((down_move > up_move) & (down_move > 0), down_move, 0.0)
     tr_smooth = tr.rolling(window=14).sum()
-    plus_di = 100 * (pd.Series(plus_dm, index=df_5m.index).rolling(window=14).sum() / tr_smooth)
-    minus_di = 100 * (pd.Series(minus_dm, index=df_5m.index).rolling(window=14).sum() / tr_smooth)
-    df_5m['ADX'] = ((np.abs(plus_di - minus_di) / (plus_di + minus_di)) * 100).rolling(window=14).mean()
+    plus_di = 100 * (pd.Series(plus_dm, index=df_1m.index).rolling(window=14).sum() / tr_smooth)
+    minus_di = 100 * (pd.Series(minus_dm, index=df_1m.index).rolling(window=14).sum() / tr_smooth)
+    df_1m['ADX'] = ((np.abs(plus_di - minus_di) / (plus_di + minus_di)) * 100).rolling(window=14).mean()
 
-    df_15m = df_5m[['open', 'high', 'low', 'close', 'volume']].resample('15min').agg({'open': 'first', 'high': 'max', 'low': 'min', 'close': 'last', 'volume': 'sum'}).dropna()
+    # बड़े टाइमफ्रेम (15m - बड़े बाबा) बैकग्राउंड में दिशा तय करने के लिए
+    df_15m = df_1m[['open', 'high', 'low', 'close', 'volume']].resample('15min').agg({'open': 'first', 'high': 'max', 'low': 'min', 'close': 'last', 'volume': 'sum'}).dropna()
     if len(df_15m) >= 5:
         df_15m['EMA9'] = df_15m['close'].ewm(span=9, adjust=False).mean()
         df_15m['EMA20'] = df_15m['close'].ewm(span=20, adjust=False).mean()
 
-    return df_5m, df_15m, active_date
+    return df_1m, df_15m, active_date
+    
 
 def analyze_index(name, cfg, adv, dec, hw_green, token, is_test_mode=False, test_limit=75):
     spot_df, spot_15m, active_date = get_5m_candles(cfg['spot_key'], token, is_futures=False, is_test_mode=is_test_mode, test_limit=test_limit)
