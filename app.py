@@ -592,8 +592,6 @@ def analyze_index(name, cfg, adv, dec, hw_green, token, is_test_mode=False, test
             if is_expiry and is_after_1pm and pe_gamma >= cfg['gamma_threshold'] and pe_diff < 0:
                 gamma_blast = True
     # ==================================
-    
-==================================================
     # 🎯 MASTER LIVE SENTIMENT (आपके मौजूदा 6-7 इंडिकेटर्स का निचोड़)
     # ==============================================================================
 
