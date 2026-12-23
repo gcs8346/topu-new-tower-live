@@ -923,7 +923,7 @@ for idx_name, data, col in [("NIFTY", nifty_data, col_nifty), ("SENSEX", sensex_
             
             
         m1, m2, m3, m4 = st.columns(4)
-        m1.metric("Spot (5m)", f"₹{data['spot']}", delta=f"Basis: {data['fut_basis']:+}")
+        m1.metric("Spot (Live 1m)", f"₹{data['spot']}", delta=f"Basis: {data['fut_basis']:+}")
         m2.metric("30m Range", f"{data['r_size']} pts", delta=f"Max: {CONFIG[idx_name]['max_range']}", delta_color="off")
         m3.metric("RSI (14)", data["rsi"])
         m4.metric("ADX Strength", data["adx"], delta="Strong" if data["adx"] >= 20 else "Weak", delta_color="normal" if data["adx"] >= 20 else "off")
@@ -938,8 +938,7 @@ for idx_name, data, col in [("NIFTY", nifty_data, col_nifty), ("SENSEX", sensex_
         vol_badge = f" **{data['vol_2x_tag']}**" if data['vol_2x_tag'] else ""
         
         st.markdown(f"**📊 Trend & Vol:** 30m रेंज `{data['r_low']}-{data['r_high']}` | VWAP: {'🟢 ऊपर' if data['above_vwap'] else '🔴 नीचे'} | EMA: {ema_txt} | ST(7,3): {st_txt} | MTF: {data['mtf_trend']} | Fut Vol: **{'✅' if data['vol_spike'] else '⚪'} {data['vol_ratio']}x**{vol_badge}")
-        st.markdown(f"**🏦 Futures Smart Money (5m):** **{data['sm_status']}**")
-        
+        st.markdown(f"**🏦 Futures Smart Money (1m Live):** **{data['sm_status']}**") 
         pcr_status = "🟢 Bullish" if data['pcr'] >= 1.1 else ("🔴 Bearish" if data['pcr'] <= 0.8 else "⚪ Neutral")
         straddle_status = "⚠️ IV Crush (प्रीमियम गिर रहा)" if data['straddle_diff'] < -2 else ("🔥 Expansion" if data['straddle_diff'] > 2 else "⚪ Stable")
         st.markdown(f"**⛓️ Option Chain:** Total PCR `{data['pcr']}` ({pcr_status}) | Chg PCR: `{data['chg_pcr']}` | Vol PCR: `{data['vol_pcr']}` (PE `{data['pe_vol_cr']}Cr` vs CE `{data['ce_vol_cr']}Cr`)")
