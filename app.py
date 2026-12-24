@@ -574,7 +574,7 @@ def analyze_index(name, cfg, adv, dec, hw_green, token, is_test_mode=False, test
     adx_val = round(active_candle['ADX'], 1) if not pd.isna(active_candle['ADX']) else 0
     ema9_val = round(active_candle['EMA9'], 1) if not pd.isna(active_candle['EMA9']) else round((r_high + r_low) / 2, 1)
     
-    # --- 1. स्मार्ट और प्रैक्टिकल ब्रेकआउट सिग्नल (Scoring + Core Trigger) ---
+    # --- 1. स्मार्ट और प्रैक्टिकल ब्रेकआउट सिग्नल ---
     signal, gamma_blast = "NEUTRAL", False
     t1 = t2 = 0
     missing_reasons = []
@@ -585,7 +585,6 @@ def analyze_index(name, cfg, adv, dec, hw_green, token, is_test_mode=False, test
     is_sm_bull = ("Long Buildup" in sm_status or "Short Covering" in sm_status)
     is_sm_bear = ("Short Buildup" in sm_status or "Long Unwinding" in sm_status)
 
-    # कन्फर्मेशन स्कोर (6 में से कम से कम 4 पॉइंट मिलने पर सिग्नल एक्टिव होगा)
     bull_score = sum([
         rsi_val > 58,
         above_vwap,
@@ -604,7 +603,6 @@ def analyze_index(name, cfg, adv, dec, hw_green, token, is_test_mode=False, test
         (pcr <= 0.75 or chg_pcr <= 0.8)
     ])
 
-    # मुख्य ट्रिगर: रेंज लिमिट में हो + ADX >= 20 हो + प्राइस रेंज तोड़े + कम से कम 4/6 कन्फर्मेशन हों
     if r_size <= cfg['max_range'] and adx_val >= 20:
         if spot_close > r_high and not is_bull_trap and bull_score >= 4:
             signal = "BULLISH"
@@ -612,13 +610,98 @@ def analyze_index(name, cfg, adv, dec, hw_green, token, is_test_mode=False, test
             t2 = round(spot_close + (r_size * 2.5), 1)
             if is_expiry and is_after_1pm and ce_gamma >= cfg['gamma_threshold'] and ce_diff < 0:
                 gamma_blast = True
-
         elif spot_close < r_low and not is_bear_trap and bear_score >= 4:
             signal = "BEARISH"
             t1 = round(spot_close - (r_size * 1.5), 1)
             t2 = round(spot_close - (r_size * 2.5), 1)
             if is_expiry and is_after_1pm and pe_gamma >= cfg['gamma_threshold'] and pe_diff < 0:
                 gamma_blast = True
+
+    # --- 2. क्विक स्कैल्पिंग लॉजिक (Missing 'scalp_dir' और 'scalp_msg' के लिए) ---
+    scalp_dir = "NONE"
+    scalp_msg = ""
+    if signal == "NEUTRAL" and not is_choppy_time:
+        if (spot_close > r_high or is_pdl_sweep or is_bear_trap) and above_vwap and ema_bull and rsi_val > 55:
+            scalp_dir = "BULLISH"
+            scalp_msg = f"⚡ तेज़ कॉल स्कैल्प (CE): VWAP + EMA9 के ऊपर मोमेंटम (RSI {rsi_val})"
+        elif (spot_close < r_low or is_pdh_sweep or is_bull_trap) and below_vwap and ema_bear and rsi_val < 45:
+            scalp_dir = "BEARISH"
+            scalp_msg = f"⚡ तेज़ पुट स्कैल्प (PE): VWAP + EMA9 के नीचे दबाव (RSI {rsi_val})"
+
+    if signal == "NEUTRAL":
+        if r_size > cfg['max_range']:
+            missing_reasons.append(f"रेंज बड़ी है ({r_size} > {cfg['max_range']})")
+        if adx_val < 20:
+            missing_reasons.append(f"ADX कमज़ोर ({adx_val} < 20)")
+        if r_low <= spot_close <= r_high:
+            missing_reasons.append("प्राइस 30m रेंज के अंदर है")
+        if spot_close > r_high and bull_score < 4:
+            missing_reasons.append(f"Bull स्कोर कम ({bull_score}/6)")
+        if spot_close < r_low and bear_score < 4:
+            missing_reasons.append(f"Bear स्कोर कम ({bear_score}/6)")
+
+    wait_msg = " | ".join(missing_reasons) if missing_reasons else "ब्रेकआउट की प्रतीक्षा करें"
+
+    return {
+        "status": "ok",
+        "sim_time": sim_time_str,
+        "spot": spot_close,
+        "fut_ltp": live_fut_ltp,
+        "fut_basis": fut_basis,
+        "day_high": day_high,
+        "day_low": day_low,
+        "pdh": pdh,
+        "pdl": pdl,
+        "orb_high": orb_high,
+        "orb_low": orb_low,
+        "r_high": round(r_high, 2),
+        "r_low": round(r_low, 2),
+        "r_size": r_size,
+        "rsi": rsi_val,
+        "adx": adx_val,
+        "ema9": ema9_val,
+        "ema_bull": ema_bull,
+        "ema_bear": ema_bear,
+        "st_bull": st_bull,
+        "mtf_trend": mtf_trend,
+        "above_vwap": above_vwap,
+        "below_vwap": below_vwap,
+        "vol_spike": vol_spike,
+        "vol_ratio": vol_ratio,
+        "vol_2x_tag": vol_2x_tag,
+        "sm_status": sm_status,
+        "pa_alerts": pa_alerts,
+        "pcr": pcr,
+        "chg_pcr": chg_pcr,
+        "vol_pcr": vol_pcr,
+        "ce_vol_cr": round(total_ce_vol / 10000000, 2),
+        "pe_vol_cr": round(total_pe_vol / 10000000, 2),
+        "max_ce_strike": max_ce_strike,
+        "max_pe_strike": max_pe_strike,
+        "max_pain": max_pain_strike,
+        "straddle_prem": straddle_prem,
+        "straddle_diff": straddle_diff,
+        "atm_strike": atm_strike,
+        "atm_ce": atm_ce_info,
+        "atm_pe": atm_pe_info,
+        "res_strike": res_strike,
+        "sup_strike": sup_strike,
+        "ce_diff": ce_diff,
+        "pe_diff": pe_diff,
+        "ce_gamma": ce_gamma,
+        "pe_gamma": pe_gamma,
+        "is_choppy_time": is_choppy_time,
+        "signal": signal,
+        "scalp_dir": scalp_dir,
+        "scalp_msg": scalp_msg,
+        "bull_score": bull_score,
+        "bear_score": bear_score,
+        "wait_msg": wait_msg,
+        "t1": t1,
+        "t2": t2,
+        "gamma_blast": gamma_blast
+    }
+    
 
     # अगर सिग्नल NEUTRAL है, तो डैशबोर्ड पर सटीक कारण दिखाने के लिए:
     if signal == "NEUTRAL":
