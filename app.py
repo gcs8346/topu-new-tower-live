@@ -771,6 +771,9 @@ def analyze_index(name, cfg, adv, dec, hw_green, token, is_test_mode=False, test
         "signal": signal,
         "bull_score": bull_score,
         "bear_score": bear_score,
+        "bull_pts": bull_score,
+        "bear_pts": bear_score,
+        
         "wait_msg": wait_msg,
         "t1": t1,
         "t2": t2,
