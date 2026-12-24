@@ -667,8 +667,9 @@ def analyze_index(name, cfg, adv, dec, hw_green, token, is_test_mode=False, test
         "pcr": pcr,
         "chg_pcr": chg_pcr,
         "vol_pcr": vol_pcr,
-        "total_ce_vol": round(total_ce_vol / 10000000, 2),
-        "total_pe_vol": round(total_pe_vol / 10000000, 2),
+        "ce_vol_cr": round(total_ce_vol / 10000000, 2),
+        "pe_vol_cr": round(total_pe_vol / 10000000, 2),
+        
         "max_ce_strike": max_ce_strike,
         "max_pe_strike": max_pe_strike,
         "max_pain": max_pain_strike,
