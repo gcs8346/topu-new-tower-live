@@ -679,6 +679,127 @@ def analyze_index(name, cfg, adv, dec, hw_green, token, is_test_mode=False, test
         "max_ce_strike": max_ce_strike,
         "max_pe_strike": max_pe_strike,
         "max_pain": max_pain_strike,
+        # --- 1. स्मार्ट और प्रैक्टिकल ब्रेकआउट सिग्नल (Scoring + Core Trigger) ---
+    signal, gamma_blast = "NEUTRAL", False
+    t1 = t2 = 0
+    sl_val = round((r_high + r_low) / 2, 1)
+    missing_reasons = []
+
+    rsi_val = round(active_candle['RSI'], 1) if not pd.isna(active_candle['RSI']) else 50.0
+    is_15m_bull = ("Bullish" in mtf_trend)
+    is_15m_bear = ("Bearish" in mtf_trend)
+    is_sm_bull = ("Long Buildup" in sm_status or "Short Covering" in sm_status)
+    is_sm_bear = ("Short Buildup" in sm_status or "Long Unwinding" in sm_status)
+
+    # मास्टर सेंटिमेंट और ब्रेकआउट स्कोर (7 पॉइंट्स सिस्टम)
+    bull_score = sum([
+        rsi_val > 56,
+        above_vwap,
+        ema_bull,
+        is_15m_bull,
+        (vol_spike or is_sm_bull),
+        (adv >= 28 or hw_green >= 3),
+        (pcr >= 1.0 or chg_pcr >= 1.0)
+    ])
+
+    bear_score = sum([
+        rsi_val < 44,
+        below_vwap,
+        ema_bear,
+        is_15m_bear,
+        (vol_spike or is_sm_bear),
+        (dec >= 28 or hw_green <= 1),
+        (0 < pcr <= 0.85 or 0 < chg_pcr <= 0.85)
+    ])
+
+    if r_size <= cfg['max_range'] and adx_val >= 20:
+        if spot_close > r_high and not is_bull_trap and bull_score >= 4:
+            signal = "BULLISH"
+            t1 = round(spot_close + (r_size * 1.5), 1)
+            t2 = round(spot_close + (r_size * 2.5), 1)
+            if is_expiry and is_after_1pm and ce_gamma >= cfg['gamma_threshold'] and ce_diff < 0:
+                gamma_blast = True
+        elif spot_close < r_low and not is_bear_trap and bear_score >= 4:
+            signal = "BEARISH"
+            t1 = round(spot_close - (r_size * 1.5), 1)
+            t2 = round(spot_close - (r_size * 2.5), 1)
+            if is_expiry and is_after_1pm and pe_gamma >= cfg['gamma_threshold'] and pe_diff < 0:
+                gamma_blast = True
+
+    # --- 2. क्विक स्कैल्पिंग लॉजिक (आपके UI के CALL SCALP / PUT SCALP के साथ 100% मैच) ---
+    scalp_dir, scalp_reason = "NONE", ""
+    scalp_t = scalp_sl = 0
+    scalp_pts = round(cfg['max_range'] * 0.6, 1)
+    scalp_sl_pts = round(cfg['max_range'] * 0.4, 1)
+
+    if signal == "NEUTRAL" and not is_choppy_time:
+        if (spot_close > r_high or is_pdl_sweep or is_bear_trap) and above_vwap and ema_bull and rsi_val > 55:
+            scalp_dir, scalp_reason = "CALL SCALP", "VWAP + 9 EMA Breakout"
+        elif (spot_close < r_low or is_pdh_sweep or is_bull_trap) and below_vwap and ema_bear and rsi_val < 45:
+            scalp_dir, scalp_reason = "PUT SCALP", "VWAP + 9 EMA Breakdown"
+        elif is_15m_bear and below_vwap and spot_close < ema9_val and rsi_val < 42 and adx_val >= 22:
+            scalp_dir, scalp_reason = "PUT SCALP", "15m Trend + 9 EMA Bounce"
+        elif is_15m_bull and above_vwap and spot_close > ema9_val and rsi_val > 58 and adx_val >= 22:
+            scalp_dir, scalp_reason = "CALL SCALP", "15m Trend + 9 EMA Bounce"
+
+    if scalp_dir == "CALL SCALP":
+        scalp_t = round(spot_close + scalp_pts, 1)
+        scalp_sl = round(spot_close - scalp_sl_pts, 1)
+    elif scalp_dir == "PUT SCALP":
+        scalp_t = round(spot_close - scalp_pts, 1)
+        scalp_sl = round(spot_close + scalp_sl_pts, 1)
+
+    if signal == "NEUTRAL":
+        if r_size > cfg['max_range']:
+            missing_reasons.append(f"रेंज बड़ी ({r_size}>{cfg['max_range']})")
+        if adx_val < 20:
+            missing_reasons.append(f"ADX कम ({adx_val}<20)")
+        if r_low <= spot_close <= r_high:
+            missing_reasons.append("प्राइस 30m रेंज में है")
+        if spot_close > r_high and bull_score < 4:
+            missing_reasons.append(f"Bull स्कोर {bull_score}/7")
+        if spot_close < r_low and bear_score < 4:
+            missing_reasons.append(f"Bear स्कोर {bear_score}/7")
+
+    wait_msg = " | ".join(missing_reasons) if missing_reasons else "ब्रेकआउट की प्रतीक्षा करें"
+
+    return {
+        "status": "ok",
+        "sim_time": sim_time_str,
+        "spot": spot_close,
+        "fut_ltp": live_fut_ltp,
+        "fut_basis": fut_basis,
+        "day_high": day_high,
+        "day_low": day_low,
+        "pdh": pdh,
+        "pdl": pdl,
+        "orb_high": orb_high,
+        "orb_low": orb_low,
+        "r_high": round(r_high, 2),
+        "r_low": round(r_low, 2),
+        "r_size": r_size,
+        "rsi": rsi_val,
+        "adx": adx_val,
+        "ema9": ema9_val,
+        "ema_bull": ema_bull,
+        "ema_bear": ema_bear,
+        "st_bull": st_bull,
+        "mtf_trend": mtf_trend,
+        "above_vwap": above_vwap,
+        "below_vwap": below_vwap,
+        "vol_spike": vol_spike,
+        "vol_ratio": vol_ratio,
+        "vol_2x_tag": vol_2x_tag,
+        "sm_status": sm_status,
+        "pa_alerts": pa_alerts,
+        "pcr": pcr,
+        "chg_pcr": chg_pcr,
+        "vol_pcr": vol_pcr,
+        "ce_vol_cr": round(total_ce_vol / 10000000, 2),
+        "pe_vol_cr": round(total_pe_vol / 10000000, 2),
+        "max_ce_strike": max_ce_strike,
+        "max_pe_strike": max_pe_strike,
+        "max_pain": max_pain_strike,
         "straddle_prem": straddle_prem,
         "straddle_diff": straddle_diff,
         "atm_strike": atm_strike,
@@ -692,17 +813,18 @@ def analyze_index(name, cfg, adv, dec, hw_green, token, is_test_mode=False, test
         "pe_gamma": pe_gamma,
         "is_choppy_time": is_choppy_time,
         "signal": signal,
-        "scalp_dir": scalp_dir,
-        "scalp_msg": scalp_msg,
-        "bull_score": bull_score,
-        "bear_score": bear_score,
-        "wait_msg": wait_msg,
+        "gamma_blast": gamma_blast,
+        "sl": sl_val,
         "t1": t1,
         "t2": t2,
-        "gamma_blast": gamma_blast
+        "scalp_dir": scalp_dir,
+        "scalp_reason": scalp_reason,
+        "scalp_t": scalp_t,
+        "scalp_sl": scalp_sl,
+        "bull_pts": bull_score,
+        "bear_pts": bear_score,
+        "wait_msg": wait_msg
     }
-    
-
     # अगर सिग्नल NEUTRAL है, तो डैशबोर्ड पर सटीक कारण दिखाने के लिए:
     if signal == "NEUTRAL":
         if r_size > cfg['max_range']:
