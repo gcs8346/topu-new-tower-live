@@ -641,6 +641,11 @@ def analyze_index(name, cfg, adv, dec, hw_green, token, is_test_mode=False, test
             missing_reasons.append(f"Bear स्कोर कम ({bear_score}/6)")
 
     wait_msg = " | ".join(missing_reasons) if missing_reasons else "ब्रेकआउट की प्रतीक्षा करें"
+    if 'scalp_reason' not in locals(): scalp_reason = ""
+    if 'scalp_t' not in locals(): scalp_t = 0
+    if 'scalp_sl' not in locals(): scalp_sl = 0
+    if 'scalp_dir' not in locals(): scalp_dir = "NONE"
+    
     return {
         "status": "ok",
         "sim_time": sim_time_str,
