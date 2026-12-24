@@ -1354,7 +1354,8 @@ for idx_name, data, col in [("NIFTY", nifty_data, col_nifty), ("SENSEX", sensex_
             st.warning(f"🔴 **BEARISH BREAKDOWN** | Buy `{data['atm_strike']} PE` @ `₹{data['atm_pe']['ltp']}` | T1: `{data['t1']}` | T2: `{data['t2']}` | SL: `{data['sl']}` (Trail 9EMA: `{data['ema9']}`)")
             trigger_sound = True
         else:
-            st.info("⏳ **NEUTRAL / CONSOLIDATING** — बड़े ब्रेकआउट की सभी शर्तों (ADX ≥ 20 + EMA + Range) की प्रतीक्षा करें")
+            st.info(f"⏳ **NEUTRAL / CONSOLIDATING** — {data.get('wait_msg', 'ब्रेकआउट की प्रतीक्षा करें')} (Bull: `{data['bull_pts']}/7`, Bear: `{data['bear_pts']}/7`)")
+         
 
 if st.session_state.signal_logs:
     st.divider()
