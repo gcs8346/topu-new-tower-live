@@ -832,13 +832,68 @@ def analyze_index(name, cfg, adv, dec, hw_green, token, is_test_mode=False, test
     st.session_state.prev_net_sentiment = net_sentiment
 
     # 3. फाइनल फैसला (सिर्फ Positive या Negative)
-    if net_sentiment > 0:
         final_signal = "LIVE SENTIMENT: POSITIVE (तेज़ी) 🟢"
         sub_detail = f"पॉजिटिव इंडिकेटर्स: {bullish_signals}  |  नेगेटिव इंडिकेटर्स: {bearish_signals}"
         bg_col = "#0b381e"
         border_col = "#00e676"
-    elif net_sentiment < 0:
-        final_signal = "LIVE SENTIMENT: NEGATIVE (मंदी) 🔴"
+        # ==============================================================================
+    # 🎯 MASTER LIVE SENTIMENT + SMART MONEY FILTER (सही data['...'] Keys के साथ)
+    # ==============================================================================
+    bullish_signals = 0
+    bearish_signals = 0
+
+    # 1. Total PCR चेक (Bearish < 0.85, Bullish > 1.05)
+    if data['pcr'] > 1.05:
+        bullish_signals += 2
+    elif 0 < data['pcr'] < 0.85:
+        bearish_signals += 2
+
+    # 2. Intraday Change PCR चेक
+    if data['chg_pcr'] > 1.05:
+        bullish_signals += 1
+    elif 0 < data['chg_pcr'] < 0.85:
+        bearish_signals += 1
+
+    # 3. VWAP पोजीशन (सबसे मज़बूत इंट्राडे ट्रेंड)
+    if data['above_vwap']:
+        bullish_signals += 2
+    elif data['below_vwap']:
+        bearish_signals += 2
+
+    # 4. 15m Multi-Timeframe (MTF) ट्रेंड
+    if "Bullish" in data['mtf_trend']:
+        bullish_signals += 2
+    elif "Bearish" in data['mtf_trend']:
+        bearish_signals += 2
+
+    # 5. Futures Smart Money (Long Buildup / Short Buildup)
+    if "Long Buildup" in data['sm_status'] or "Short Covering" in data['sm_status']:
+        bullish_signals += 2
+    elif "Short Buildup" in data['sm_status'] or "Long Unwinding" in data['sm_status']:
+        bearish_signals += 2
+
+    # 6. 1m EMA और RSI मोमेंटम
+    if data['ema_bull'] and data['rsi'] > 55:
+        bullish_signals += 1
+    elif data['ema_bear'] and data['rsi'] < 45:
+        bearish_signals += 1
+
+    # 7. ATM OI Pressure (pe_diff vs ce_diff)
+    if data['pe_diff'] > data['ce_diff']:
+        bullish_signals += 1
+    elif data['ce_diff'] > data['pe_diff']:
+        bearish_signals += 1
+
+    net_sentiment = bullish_signals - bearish_signals
+
+    # --- फाइनल सेंटिमेंट निर्णय ---
+    if net_sentiment > 1:
+        final_signal = "LIVE SENTIMENT: POSITIVE (तेज़ी / CALL) 🟢"
+        sub_detail = f"पॉजिटिव इंडिकेटर्स: {bullish_signals}  |  नेगेटिव इंडिकेटर्स: {bearish_signals}"
+        bg_col = "#0b381e"
+        border_col = "#00e676"
+    elif net_sentiment < -1:
+        final_signal = "LIVE SENTIMENT: NEGATIVE (मंदी / PUT) 🔴"
         sub_detail = f"नेगेटिव इंडिकेटर्स: {bearish_signals}  |  पॉजिटिव इंडिकेटर्स: {bullish_signals}"
         bg_col = "#3b0e13"
         border_col = "#ff5252"
@@ -846,42 +901,9 @@ def analyze_index(name, cfg, adv, dec, hw_green, token, is_test_mode=False, test
         final_signal = "LIVE SENTIMENT: NEUTRAL (बराबर) 🟡"
         sub_detail = f"पॉजिटिव: {bullish_signals}  |  नेगेटिव: {bearish_signals} (दोनों तरफ बराबर दबाव)"
         bg_col = "#2b2918"
-    # 🎯 MASTER LIVE SENTIMENT (आपके मौजूदा 6-7 इंडिकेटर्स का निचोड़)
-    # 1. आपके Option Chain और अन्य इंडिकेटर्स से लाइव पॉइंट्स जोड़ना
-    # ==============================================================================
-    # 🎯 ULTRA-LIGHT LIVE SENTIMENT + SMART MONEY FILTER (NIFTY & SENSEX)
-    # ==============================================================================bullish_signals = 0
-    bearish_signals = 0
-
-    # 1. Total PCR चेक
-    if 'total_pe_oi' in locals() and 'total_ce_oi' in locals() and total_ce_oi > 0:
-        if (total_pe_oi / total_ce_oi) > 1.05:
-            bullish_signals += 1
-        elif (total_pe_oi / total_ce_oi) < 0.90:
-            bearish_signals += 1
-
-    # 2. Intraday OI Change (नया पैसा किस तरफ लग रहा है)
-    if 'total_pe_chg_oi' in locals() and 'total_ce_chg_oi' in locals():
-        if total_pe_chg_oi > total_ce_chg_oi:
-            bullish_signals += 1
-        elif total_ce_chg_oi > total_pe_chg_oi:
-            bearish_signals += 1
-
-    # --- स्मार्ट मनी फ़िल्टर (Short Covering vs Long Unwinding) ---
-    # जब Call राइटर्स भागें (CE OI घटे) और Put राइटर्स आएं (PE OI बढ़े) -> तेज़ पलटी
-    if total_ce_chg_oi < 0 and total_pe_chg_oi > 0:
-        bullish_signals += 2
-    # जब Put राइटर्स भागें (PE OI घटे) और Call राइटर्स आएं (CE OI बढ़े) -> तेज़ गिरावट
-    elif total_pe_chg_oi < 0 and total_ce_chg_oi > 0:
-        bearish_signals += 2
-
-    # 3. OI Pressure (pe_diff vs ce_diff)
-    if 'pe_diff' in locals() and 'ce_diff' in locals():
-        if pe_diff > ce_diff:
-            bullish_signals += 1
-        elif ce_diff > pe_diff:
-            bearish_signals += 1
-
+        border_col = "#ffd54f"
+        
+    
     # 4. Option Volume Pressure (PE Vol vs CE Vol)
     if 'total_pe_vol' in locals() and 'total_ce_vol' in locals():
         if total_pe_vol > total_ce_vol:
