@@ -692,7 +692,7 @@ def analyze_index(name, cfg, adv, dec, hw_green, token, is_test_mode=False, test
         "is_choppy_time": is_choppy_time,
         "signal": signal,
         "gamma_blast": gamma_blast,
-        "sl": sl_val,
+        "sl": round((r_high + r_low) / 2, 1),
         "t1": t1,
         "t2": t2,
         "scalp_dir": scalp_dir,
