@@ -641,7 +641,6 @@ def analyze_index(name, cfg, adv, dec, hw_green, token, is_test_mode=False, test
             missing_reasons.append(f"Bear स्कोर कम ({bear_score}/6)")
 
     wait_msg = " | ".join(missing_reasons) if missing_reasons else "ब्रेकआउट की प्रतीक्षा करें"
-
     return {
         "status": "ok",
         "sim_time": sim_time_str,
@@ -679,6 +678,32 @@ def analyze_index(name, cfg, adv, dec, hw_green, token, is_test_mode=False, test
         "max_ce_strike": max_ce_strike,
         "max_pe_strike": max_pe_strike,
         "max_pain": max_pain_strike,
+        "straddle_prem": straddle_prem,
+        "straddle_diff": straddle_diff,
+        "atm_strike": atm_strike,
+        "atm_ce": atm_ce_info,
+        "atm_pe": atm_pe_info,
+        "res_strike": res_strike,
+        "sup_strike": sup_strike,
+        "ce_diff": ce_diff,
+        "pe_diff": pe_diff,
+        "ce_gamma": ce_gamma,
+        "pe_gamma": pe_gamma,
+        "is_choppy_time": is_choppy_time,
+        "signal": signal,
+        "gamma_blast": gamma_blast,
+        "sl": sl_val,
+        "t1": t1,
+        "t2": t2,
+        "scalp_dir": scalp_dir,
+        "scalp_reason": scalp_reason,
+        "scalp_t": scalp_t,
+        "scalp_sl": scalp_sl,
+        "bull_pts": bull_score,
+        "bear_pts": bear_score,
+        "wait_msg": wait_msg
+    }
+    
         # --- 1. स्मार्ट और प्रैक्टिकल ब्रेकआउट सिग्नल (Scoring + Core Trigger) ---
     signal, gamma_blast = "NEUTRAL", False
     t1 = t2 = 0
