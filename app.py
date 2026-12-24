@@ -831,11 +831,7 @@ def analyze_index(name, cfg, adv, dec, hw_green, token, is_test_mode=False, test
 
     st.session_state.prev_net_sentiment = net_sentiment
 
-    # 3. फाइनल फैसला (सिर्फ Positive या Negative)
-        final_signal = "LIVE SENTIMENT: POSITIVE (तेज़ी) 🟢"
-        sub_detail = f"पॉजिटिव इंडिकेटर्स: {bullish_signals}  |  नेगेटिव इंडिकेटर्स: {bearish_signals}"
-        bg_col = "#0b381e"
-        border_col = "#00e676"
+
         # ==============================================================================
     # 🎯 MASTER LIVE SENTIMENT + SMART MONEY FILTER (सही data['...'] Keys के साथ)
     # ==============================================================================
