@@ -633,7 +633,7 @@ nifty_data = analyze_index("NIFTY", CONFIG["NIFTY"], adv, dec, hw_green, access_
 sensex_data = analyze_index("SENSEX", CONFIG["SENSEX"], adv, dec, hw_green, access_token, is_test_mode=test_mode, test_limit=test_candle_limit)
 
 both_aligned = (
-    nifty_data.get("status") == "ok" and sensex_data.get("status") == "ok" and
+    nifty_data.get("status") = "ok" and sensex_data.get("status") == "ok" and
     nifty_data["signal"] != "NEUTRAL" and nifty_data["signal"] == sensex_data["signal"]
 )
 
