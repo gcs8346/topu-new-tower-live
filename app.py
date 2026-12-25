@@ -449,6 +449,11 @@ def analyze_index(name, cfg, adv, dec, hw_green, token, is_test_mode=False, test
     total_ce_oi = total_pe_oi = total_ce_chg_oi = total_pe_chg_oi = 0
     total_ce_vol = total_pe_vol = 0
     total_ce_bid = total_ce_ask = total_pe_bid = total_pe_ask = 0
+    ce_prem_up = ce_prem_dn = pe_prem_up = pe_prem_dn = 0
+    otm_ce_iv = otm_pe_iv = 0
+    net_gex = 0
+    gamma_wall = 0
+    gamma_wall_val = 0
     max_ce_oi = max_ce_strike = max_pe_oi = max_pe_strike = 0
     max_pain_strike = 0
     atm_ce_info = {"ltp": 0, "delta": 0, "iv": 0, "vol": 0}
@@ -475,6 +480,27 @@ def analyze_index(name, cfg, adv, dec, hw_green, token, is_test_mode=False, test
                 total_ce_ask += ce_mkt.get('ask_qty', 0)
                 total_pe_bid += pe_mkt.get('bid_qty', 0)
                 total_pe_ask += pe_mkt.get('ask_qty', 0)
+                _cg = ce_grk.get('gamma', 0) * c_oi
+                _pg = pe_grk.get('gamma', 0) * p_oi
+                net_gex += (_cg - _pg)
+                if (_cg + _pg) > gamma_wall_val:
+                    gamma_wall_val = _cg + _pg
+                    gamma_wall = strike
+                if strike == atm_strike + (4 * step):
+                    otm_ce_iv = round(ce_grk.get('iv', 0), 1)
+                if strike == atm_strike - (4 * step):
+                    otm_pe_iv = round(pe_grk.get('iv', 0), 1)
+                if abs(strike - atm_strike) <= (2 * step):
+                    _c_chg = max(c_oi - c_prev_oi, 0)
+                    _p_chg = max(p_oi - p_prev_oi, 0)
+                    if ce_mkt.get('ltp', 0) >= ce_mkt.get('close_price', 0):
+                        ce_prem_up += _c_chg
+                    else:
+                        ce_prem_dn += _c_chg
+                    if pe_mkt.get('ltp', 0) >= pe_mkt.get('close_price', 0):
+                        pe_prem_up += _p_chg
+                    else:
+                        pe_prem_dn += _p_chg
                 if c_oi > max_ce_oi:
                     max_ce_oi, max_ce_strike = c_oi, strike
                 if p_oi > max_pe_oi:
@@ -664,6 +690,11 @@ def analyze_index(name, cfg, adv, dec, hw_green, token, is_test_mode=False, test
         "pe_vol_cr": round(total_pe_vol / 10000000, 2),
         "ce_bid": total_ce_bid, "ce_ask": total_ce_ask,
         "pe_bid": total_pe_bid, "pe_ask": total_pe_ask,
+        "ce_prem_up": ce_prem_up, "ce_prem_dn": ce_prem_dn,
+        "pe_prem_up": pe_prem_up, "pe_prem_dn": pe_prem_dn,
+        "iv_skew": round(otm_pe_iv - otm_ce_iv, 1),
+        "otm_ce_iv": otm_ce_iv, "otm_pe_iv": otm_pe_iv,
+        "gamma_wall": gamma_wall, "net_gex": round(net_gex, 1),
         "max_ce_strike": max_ce_strike, "max_pe_strike": max_pe_strike,
         "max_pain": max_pain_strike, "straddle_prem": straddle_prem,
         "straddle_diff": straddle_diff, "atm_strike": atm_strike,
@@ -780,6 +811,7 @@ for idx_name, data, col in [("NIFTY", nifty_data, col_nifty), ("SENSEX", sensex_
         straddle_status = "IV Crush" if data['straddle_diff'] < -2 else ("Expansion" if data['straddle_diff'] > 2 else "Stable")
         st.markdown(f"**Option Chain:** Total PCR `{data['pcr']}` ({pcr_status}) | Chg PCR: `{data['chg_pcr']}` | Vol PCR: `{data['vol_pcr']}` (PE `{data['pe_vol_cr']}Cr` vs CE `{data['ce_vol_cr']}Cr`)")
         st.markdown(f"Khareed/Bech: CE Khareed Rahe `{data.get('ce_bid',0):,}` | CE Bech Rahe `{data.get('ce_ask',0):,}` | PE Khareed Rahe `{data.get('pe_bid',0):,}` | PE Bech Rahe `{data.get('pe_ask',0):,}`")
+        st.markdown(f"CE Prem Up/Dn: {data.get('ce_prem_up', 0):,} / {data.get('ce_prem_dn', 0):,} | PE Prem Up/Dn: {data.get('pe_prem_up', 0):,} / {data.get('pe_prem_dn', 0):,} | IV Skew: {data.get('iv_skew', 0)} (PE {data.get('otm_pe_iv', 0)} - CE {data.get('otm_ce_iv', 0)}) | Gamma Wall: {data.get('gamma_wall', 0)} | Net GEX: {data.get('net_gex', 0)}")
         st.markdown(f"**OI & Straddle:** Max Call Res: `{data['max_ce_strike']} CE` | Max Put Sup: `{data['max_pe_strike']} PE` | Max Pain: `{data['max_pain']}` | ATM Straddle: `{data['straddle_prem']}` (`{data['straddle_diff']:+}`, {straddle_status})")
         st.markdown(f"**ATM ({data['atm_strike']}):** CE `{data['atm_ce']['ltp']}` (Delta {data['atm_ce']['delta']}, IV {data['atm_ce']['iv']}%, Vol {data['atm_ce']['vol']}L) | PE `{data['atm_pe']['ltp']}` (Delta {data['atm_pe']['delta']}, IV {data['atm_pe']['iv']}%, Vol {data['atm_pe']['vol']}L)")
         st.markdown(f"**Breakout OI/Gamma:** Res `{data['res_strike']} CE` (OI `{data['ce_diff']:+}`, Gamma `{data['ce_gamma']}`) | Sup `{data['sup_strike']} PE` (OI `{data['pe_diff']:+}`, Gamma `{data['pe_gamma']}`)")
