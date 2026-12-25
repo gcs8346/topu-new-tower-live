@@ -591,6 +591,87 @@ def analyze_index(name, cfg, adv, dec, hw_green, token, is_test_mode=False, test
         sent_bull += 1
     elif total_ce_chg_oi > total_pe_chg_oi:
         sent_bear += 1
+    if total_ce_chg_oi < 0 and total_pe_chg_oi > 0:
+        sent_bull += 2
+    elif total_pe_chg_oi < 0 and total_ce_chg_oi > 0:
+        sent_bear += 2
+    if pe_diff > ce_diff:
+        sent_bull += 1
+    elif ce_diff > pe_diff:
+        sent_bear += 1
+    if total_pe_vol > total_ce_vol:
+        sent_bull += 1
+    elif total_ce_vol > total_pe_vol:
+        sent_bear += 1
+    if above_vwap:
+        sent_bull += 1
+    elif below_vwap:
+        sent_bear += 1
+    if ema_bull:
+        sent_bull += 1
+    elif ema_bear:
+        sent_bear += 1
+    if st_bull:
+        sent_bull += 1
+    else:
+        sent_bear += 1
+    if is_15m_bull:
+        sent_bull += 1
+    elif is_15m_bear:
+        sent_bear += 1
+    if is_sm_bull:
+        sent_bull += 1
+    elif is_sm_bear:
+        sent_bear += 1
+    if adv > dec:
+        sent_bull += 1
+    elif dec > adv:
+        sent_bear += 1
+    if hw_green >= 3:
+        sent_bull += 1
+    elif hw_green <= 1:
+        sent_bear += 1
+    if signal == "NEUTRAL":
+        if r_size > cfg['max_range']:
+            missing_reasons.append(f"Range Bada Hai ({r_size} > {cfg['max_range']})")
+        if adx_val < 20:
+            missing_reasons.append(f"ADX Kam Hai ({adx_val} < 20)")
+        if r_low <= spot_close <= r_high:
+            missing_reasons.append("Price 30m Range Ke Andar Hai")
+        if spot_close > r_high and bull_score < 4:
+            missing_reasons.append(f"Bull Score Kam ({bull_score}/7)")
+        if spot_close < r_low and bear_score < 4:
+            missing_reasons.append(f"Bear Score Kam ({bear_score}/7)")
+    wait_msg = " | ".join(missing_reasons) if missing_reasons else "Signal Ka Intezaar Karo"
+    return {
+        "status": "ok", "sim_time": sim_time_str, "spot": spot_close,
+        "fut_ltp": live_fut_ltp, "fut_basis": fut_basis,
+        "day_high": day_high, "day_low": day_low, "pdh": pdh, "pdl": pdl,
+        "orb_high": orb_high, "orb_low": orb_low,
+        "r_high": round(r_high, 2), "r_low": round(r_low, 2), "r_size": r_size,
+        "rsi": rsi_val, "adx": adx_val, "ema9": ema9_val,
+        "ema_bull": ema_bull, "ema_bear": ema_bear, "st_bull": st_bull,
+        "mtf_trend": mtf_trend, "above_vwap": above_vwap, "below_vwap": below_vwap,
+        "vol_spike": vol_spike, "vol_ratio": vol_ratio, "vol_2x_tag": vol_2x_tag,
+        "sm_status": sm_status, "pa_alerts": pa_alerts,
+        "pcr": pcr, "chg_pcr": chg_pcr, "vol_pcr": vol_pcr,
+        "ce_vol_cr": round(total_ce_vol / 10000000, 2),
+        "pe_vol_cr": round(total_pe_vol / 10000000, 2),
+        "max_ce_strike": max_ce_strike, "max_pe_strike": max_pe_strike,
+        "max_pain": max_pain_strike, "straddle_prem": straddle_prem,
+        "straddle_diff": straddle_diff, "atm_strike": atm_strike,
+        "atm_ce": atm_ce_info, "atm_pe": atm_pe_info,
+        "res_strike": res_strike, "sup_strike": sup_strike,
+        "ce_diff": ce_diff, "pe_diff": pe_diff,
+        "ce_gamma": ce_gamma, "pe_gamma": pe_gamma,
+        "is_choppy_time": is_choppy_time, "signal": signal,
+        "gamma_blast": gamma_blast, "sl": sl_val, "t1": t1, "t2": t2,
+        "scalp_dir": scalp_dir, "scalp_reason": scalp_reason,
+        "scalp_t": scalp_t, "scalp_sl": scalp_sl,
+        "bull_score": bull_score, "bear_score": bear_score,
+        "sent_bull": sent_bull, "sent_bear": sent_bear,
+        "wait_msg": wait_msg
+    }       
 st.title("Nifty & Sensex Pro Intraday + Gamma Blast Scanner")
 mode_badge = "Test Mode" if test_mode else f"LIVE Mode | Refresh: {refresh_sec}s"
 top_c1, top_c2 = st.columns([4, 1])
