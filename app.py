@@ -634,8 +634,7 @@ sensex_data = analyze_index("SENSEX", CONFIG["SENSEX"], adv, dec, hw_green, acce
 if not nifty_data:
     nifty_data = {"status": "waiting", "msg": "Nifty Data Nahi Aaya"}
 if not sensex_data:
-both_aligned = (
-
+    sensex_data = {"status": "waiting", "msg": "Sensex Data Nahi Aaya"}
     sensex_data = {"status": "waiting", "msg": "Sensex Data Nahi Aaya"}
     nifty_data.get("status") == "ok" and sensex_data.get("status") == "ok" and
     nifty_data["signal"] != "NEUTRAL" and nifty_data["signal"] == sensex_data["signal"]
