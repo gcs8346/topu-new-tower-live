@@ -589,7 +589,7 @@ def analyze_index(name, cfg, adv, dec, hw_green, token, is_test_mode=False, test
         sent_bear += 1
     if total_pe_chg_oi > total_ce_chg_oi:
         sent_bull += 1
-    elif total_ce_chg_oi > total_pe
+elif total_ce_chg_oi > total_pe
 st.title("Nifty & Sensex Pro Intraday + Gamma Blast Scanner")
 mode_badge = "Test Mode" if test_mode else f"LIVE Mode | Refresh: {refresh_sec}s"
 top_c1, top_c2 = st.columns([4, 1])
