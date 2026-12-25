@@ -636,6 +636,7 @@ if not nifty_data:
 if not sensex_data:
     sensex_data = {"status": "waiting", "msg": "Sensex Data Nahi Aaya"}
     sensex_data = {"status": "waiting", "msg": "Sensex Data Nahi Aaya"}
+    both_aligned = (
     nifty_data.get("status") == "ok" and sensex_data.get("status") == "ok" and
     nifty_data["signal"] != "NEUTRAL" and nifty_data["signal"] == sensex_data["signal"]
 )
