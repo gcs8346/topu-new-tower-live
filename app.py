@@ -448,6 +448,7 @@ def analyze_index(name, cfg, adv, dec, hw_green, token, is_test_mode=False, test
     ce_diff = pe_diff = ce_gamma = pe_gamma = 0
     total_ce_oi = total_pe_oi = total_ce_chg_oi = total_pe_chg_oi = 0
     total_ce_vol = total_pe_vol = 0
+    total_ce_bid = total_ce_ask = total_pe_bid = total_pe_ask = 0
     max_ce_oi = max_ce_strike = max_pe_oi = max_pe_strike = 0
     max_pain_strike = 0
     atm_ce_info = {"ltp": 0, "delta": 0, "iv": 0, "vol": 0}
@@ -470,6 +471,10 @@ def analyze_index(name, cfg, adv, dec, hw_green, token, is_test_mode=False, test
                 total_pe_chg_oi += (p_oi - p_prev_oi)
                 total_ce_vol += c_vol
                 total_pe_vol += p_vol
+                total_ce_bid += ce_mkt.get('bid_qty', 0)
+                total_ce_ask += ce_mkt.get('ask_qty', 0)
+                total_pe_bid += pe_mkt.get('bid_qty', 0)
+                total_pe_ask += pe_mkt.get('ask_qty', 0)
                 if c_oi > max_ce_oi:
                     max_ce_oi, max_ce_strike = c_oi, strike
                 if p_oi > max_pe_oi:
@@ -657,6 +662,8 @@ def analyze_index(name, cfg, adv, dec, hw_green, token, is_test_mode=False, test
         "pcr": pcr, "chg_pcr": chg_pcr, "vol_pcr": vol_pcr,
         "ce_vol_cr": round(total_ce_vol / 10000000, 2),
         "pe_vol_cr": round(total_pe_vol / 10000000, 2),
+        "ce_bid": total_ce_bid, "ce_ask": total_ce_ask,
+        "pe_bid": total_pe_bid, "pe_ask": total_pe_ask,
         "max_ce_strike": max_ce_strike, "max_pe_strike": max_pe_strike,
         "max_pain": max_pain_strike, "straddle_prem": straddle_prem,
         "straddle_diff": straddle_diff, "atm_strike": atm_strike,
@@ -772,6 +779,7 @@ for idx_name, data, col in [("NIFTY", nifty_data, col_nifty), ("SENSEX", sensex_
         pcr_status = "Bullish" if data['pcr'] >= 1.1 else ("Bearish" if data['pcr'] <= 0.8 else "Neutral")
         straddle_status = "IV Crush" if data['straddle_diff'] < -2 else ("Expansion" if data['straddle_diff'] > 2 else "Stable")
         st.markdown(f"**Option Chain:** Total PCR `{data['pcr']}` ({pcr_status}) | Chg PCR: `{data['chg_pcr']}` | Vol PCR: `{data['vol_pcr']}` (PE `{data['pe_vol_cr']}Cr` vs CE `{data['ce_vol_cr']}Cr`)")
+        st.markdown(f"Khareed/Bech: CE Khareed Rahe `{data.get('ce_bid',0):,}` | CE Bech Rahe `{data.get('ce_ask',0):,}` | PE Khareed Rahe `{data.get('pe_bid',0):,}` | PE Bech Rahe `{data.get('pe_ask',0):,}`")
         st.markdown(f"**OI & Straddle:** Max Call Res: `{data['max_ce_strike']} CE` | Max Put Sup: `{data['max_pe_strike']} PE` | Max Pain: `{data['max_pain']}` | ATM Straddle: `{data['straddle_prem']}` (`{data['straddle_diff']:+}`, {straddle_status})")
         st.markdown(f"**ATM ({data['atm_strike']}):** CE `{data['atm_ce']['ltp']}` (Delta {data['atm_ce']['delta']}, IV {data['atm_ce']['iv']}%, Vol {data['atm_ce']['vol']}L) | PE `{data['atm_pe']['ltp']}` (Delta {data['atm_pe']['delta']}, IV {data['atm_pe']['iv']}%, Vol {data['atm_pe']['vol']}L)")
         st.markdown(f"**Breakout OI/Gamma:** Res `{data['res_strike']} CE` (OI `{data['ce_diff']:+}`, Gamma `{data['ce_gamma']}`) | Sup `{data['sup_strike']} PE` (OI `{data['pe_diff']:+}`, Gamma `{data['pe_gamma']}`)")
